@@ -379,6 +379,12 @@ its own source or persistence layer, and owns undo/redo. Pass the engine through
 pointer gestures and renders previews. `maskBrush` and `previewOverlay` use the
 same session renderer options. The renderer never writes application data.
 
+The mask brush preview uploads only the part of its raster that changed. A
+`MaskBrushEditor` passes `subscribeTextureUpdates` listeners the rectangle each
+update touched; a host that wraps the editor in its own `maskBrush.editor`
+should pass that rectangle on, because a listener called without one uploads
+the whole raster, which costs a frame on large images.
+
 Configured marker, ellipse, box-corner, and percentage-bar styles also render
 against the live editing preview, so their decorations follow creation, move,
 resize, and rotation gestures. Their style context preserves the detection's
