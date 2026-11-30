@@ -38,6 +38,8 @@ describe("mask brush editor", () => {
     expect(reads.every((read) => read.width < 64 && read.height < 48)).toBe(
       true,
     );
+    expect(textureListener).toHaveBeenLastCalledWith(reads.at(-1));
+    expect(onTextureUpdate).toHaveBeenLastCalledWith(reads.at(-1));
 
     const readsBeforeCommit = reads.length;
     const mask = editor.endStroke();

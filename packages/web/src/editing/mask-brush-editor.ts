@@ -29,7 +29,11 @@ export interface MaskBrushEditor {
     point: Point | null,
     options?: { mode?: MaskBrushMode; radius?: number },
   ): void;
-  subscribeTextureUpdates(listener: () => void): () => void;
+  /**
+   * Subscribes to raster changes. `dirty` bounds the canvas pixels that
+   * changed; when it is absent, treat the whole canvas as changed.
+   */
+  subscribeTextureUpdates(listener: (dirty?: Rect) => void): () => void;
   subscribeCursorUpdates(listener: () => void): () => void;
 }
 
@@ -47,7 +51,7 @@ export function createMaskBrushEditor(options: {
   readonly height: number;
   readonly canvas?: HTMLCanvasElement;
   readonly onCursorUpdate?: () => void;
-  readonly onTextureUpdate?: () => void;
+  readonly onTextureUpdate?: (dirty?: Rect) => void;
   readonly onCommit?: (mask: DetectionMask) => void;
 }): MaskBrushEditor {
   const canvas = options.canvas ?? document.createElement("canvas");
@@ -69,7 +73,7 @@ export function createMaskBrushEditor(options: {
   let mode = MaskBrushMode.Add;
   let cursor: Point | null = null;
   const cursorListeners = new Set<() => void>();
-  const textureListeners = new Set<() => void>();
+  const textureListeners = new Set<(dirty?: Rect) => void>();
 
   return {
     canvas,
@@ -82,7 +86,8 @@ export function createMaskBrushEditor(options: {
       mode = strokeOptions.mode ?? mode;
       lastPoint = point;
       cursor = point;
-      if (paintPoints([point])) updateTexture();
+      const dirty = paintPoints([point]);
+      if (dirty) updateTexture(dirty);
       updateCursor();
     },
     extendStroke(point) {
@@ -91,7 +96,8 @@ export function createMaskBrushEditor(options: {
         updateCursor();
         return;
       }
-      if (paintPoints(bresenham(lastPoint, point))) updateTexture();
+      const dirty = paintPoints(bresenham(lastPoint, point));
+      if (dirty) updateTexture(dirty);
       lastPoint = point;
       updateCursor();
     },
@@ -110,13 +116,14 @@ export function createMaskBrushEditor(options: {
       for (let index = strokePatches.length - 1; index >= 0; index -= 1) {
         restoreBinaryPatch(binary, canvas.width, strokePatches[index]!);
       }
-      if (strokeDirtyRect) writeBinaryRect(strokeDirtyRect);
+      const dirty = strokeDirtyRect;
+      if (dirty) writeBinaryRect(dirty);
       stroking = false;
       strokeDirtyRect = null;
       strokePatches = [];
       lastPoint = null;
       cachedOutput = null;
-      updateTexture();
+      if (dirty) updateTexture(dirty);
       updateCursor();
     },
     seed(mask) {
@@ -163,9 +170,9 @@ export function createMaskBrushEditor(options: {
     },
   };
 
-  function paintPoints(points: readonly Point[]) {
+  function paintPoints(points: readonly Point[]): RasterRect | null {
     const dirtyRect = getPaintRect(points, radius, canvas.width, canvas.height);
-    if (!dirtyRect) return false;
+    if (!dirtyRect) return null;
     strokePatches.push(copyBinaryPatch(binary, canvas.width, dirtyRect));
     strokeDirtyRect = unionRasterRects(strokeDirtyRect, dirtyRect);
 
@@ -181,7 +188,7 @@ export function createMaskBrushEditor(options: {
     brushContext.restore();
     syncBinaryRect(dirtyRect);
     cachedOutput = null;
-    return true;
+    return dirtyRect;
   }
 
   function getMask() {
@@ -228,9 +235,9 @@ export function createMaskBrushEditor(options: {
     brushContext.putImageData(image, rect.x, rect.y);
   }
 
-  function updateTexture() {
-    options.onTextureUpdate?.();
-    for (const listener of textureListeners) listener();
+  function updateTexture(dirty?: RasterRect) {
+    options.onTextureUpdate?.(dirty);
+    for (const listener of textureListeners) listener(dirty);
   }
 
   function updateCursor() {
