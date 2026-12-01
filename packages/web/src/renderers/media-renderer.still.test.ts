@@ -722,6 +722,47 @@ describe("viewport overlays on a still image", () => {
     renderer.destroy();
   });
 
+  it("renders a hover that moves between parts of one detection", async () => {
+    const pose: Detection = {
+      ...SUBJECT,
+      keypoints: {
+        edges: [[0, 1]],
+        points: [
+          { x: 90, y: 60 },
+          { x: 110, y: 120 },
+        ],
+      },
+    };
+    const onHover = vi.fn();
+    const renderer = await createStillRenderer({
+      container: createContainer(),
+      detectionFrames: [{ detections: [pose], mediaTime: 0 }],
+      editingEngine: createAnnotationEditingEngine(),
+      interaction: { onHover },
+    });
+    let renders = renderer.getRenderCount() ?? 0;
+    // Whether the move rendered, and what it hovered.
+    const hover = async (point: Point) => {
+      sendPixiPointer("pointermove", point);
+      await Promise.resolve();
+      const next = renderer.getRenderCount() ?? 0;
+      const rendered = next > renders;
+      renders = next;
+      const pick = onHover.mock.lastCall?.[0];
+      return [rendered, pick?.target, pick?.geometryIndex];
+    };
+
+    expect(await hover({ x: 120, y: 60 })).toEqual([true, "box", undefined]);
+    // An interaction style may name a hovered keypoint, so each part of the
+    // same detection renders.
+    expect(await hover({ x: 90, y: 60 })).toEqual([true, "keypoint", 0]);
+    expect(await hover({ x: 110, y: 120 })).toEqual([true, "keypoint", 1]);
+    // A move that stays on the same keypoint changes nothing on screen.
+    expect(await hover({ x: 111, y: 121 })).toEqual([false, "keypoint", 1]);
+
+    renderer.destroy();
+  });
+
   it("draws guides a host enables without an editing engine", async () => {
     const dom = installBackdropDom();
     const renderer = await createStillRenderer({

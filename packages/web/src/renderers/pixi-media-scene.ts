@@ -3425,8 +3425,15 @@ export async function createPixiMediaScene(
       currentMaskStyle?.opacity,
       interactionState?.hoveredPick?.detection,
       interactionState?.hoveredPick?.detectionIndex,
+      // Hover and selection can move between parts of one detection, from its
+      // box to one of its keypoints, and an interaction style may draw that
+      // part: a hovered keypoint's name.
+      interactionState?.hoveredPick?.target,
+      interactionState?.hoveredPick?.geometryIndex,
       interactionState?.selectedPick?.detection,
       interactionState?.selectedPick?.detectionIndex,
+      interactionState?.selectedPick?.target,
+      interactionState?.selectedPick?.geometryIndex,
       interactionState?.selectedPicks,
       interactionState?.marqueeRect,
       options.editingEngine?.getState(),
