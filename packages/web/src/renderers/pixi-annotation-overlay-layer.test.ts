@@ -1114,6 +1114,7 @@ describe("Pixi annotation overlay presentation", () => {
       expect(visible).toHaveBeenLastCalledWith({
         creationTool: false,
         gestureKind: AnnotationGestureStateKind.Moving,
+        hoveredHandle: null,
         hoveredPick,
         overMedia: true,
         point: { x: 40, y: 50 },
@@ -1133,6 +1134,7 @@ describe("Pixi annotation overlay presentation", () => {
       expect(visible).toHaveBeenLastCalledWith({
         creationTool: true,
         gestureKind: AnnotationGestureStateKind.DragSelecting,
+        hoveredHandle: null,
         hoveredPick: null,
         overMedia: false,
         point: { x: 210, y: 50 },

@@ -398,18 +398,19 @@ segments to and from the pointer from `draftCursorStroke` and
 `AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
 By default it spans the media while the engine has a creation tool. Set
 `guide.extent: "viewport"` to span the whole renderer viewport instead, the
-margin around the media included; the renderer then follows the pointer over
-that margin too and keeps a host-sized canvas whose crop opens while the guides
-show. Set `guide.visible` to a boolean or to a predicate that receives an
-`AnnotationGuideContext`: the pointer in media pixels, whether it is over the
-media, whether a creation tool is set, the gesture in progress (`DragSelecting`
-for a marquee), and the hovered pick. The predicate is read each time the
-overlay draws: on pointer moves, hover, selection and gesture changes, viewport
-moves, and `setPresentation()`. With `visible` set, the guides follow every
-pointer move whatever the extent; media guides still follow the pointer only
-over the media, through the renderer's interaction layer. Pointer tracking also
-works inside a shadow root. Both fields are optional, and omitting them keeps
-the media-only default.
+margin around the media included, following the pointer over that margin too.
+Set `guide.visible` to `true`, or to a predicate that receives an
+`AnnotationGuideContext`, to show the guides in any mode, with or without an
+editing engine. The context carries the pointer in media pixels, whether it is
+over the media, whether a creation tool is set, the gesture in progress
+(`DragSelecting` for a marquee), the hovered pick, and the kind of the selected
+annotation's handle under the pointer (`hoveredHandle`). The renderer may call
+the predicate on any overlay draw, so derive the answer from the context.
+Enabled guides follow every pointer move and stay under a still pointer
+through pans and zooms; media guides show only while the pointer is over the
+media. Moving the guides redraws nothing else, and hovering in and out does not
+resize the drawing surface. Tracking works inside an open shadow root. Both
+fields are optional, and omitting them keeps the media-only default.
 
 ```ts
 import { AnnotationGestureStateKind } from "supervision/editing";
@@ -418,11 +419,11 @@ session.setPresentation({
   annotationOverlayStyle: {
     guide: {
       extent: "viewport",
-      // Follow the pointer in Select mode too, but not over an annotation
-      // there, and never during a drag.
-      visible: ({ creationTool, gestureKind, hoveredPick }) =>
+      // Follow the pointer in Select mode too, but not over an annotation or
+      // its handles there, and never during a drag.
+      visible: ({ creationTool, gestureKind, hoveredHandle, hoveredPick }) =>
         gestureKind === AnnotationGestureStateKind.Idle &&
-        (creationTool || hoveredPick === null),
+        (creationTool || (hoveredPick === null && hoveredHandle === null)),
     },
   },
 });

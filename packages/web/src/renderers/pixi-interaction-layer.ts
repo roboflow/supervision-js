@@ -23,6 +23,7 @@ import type {
   AnnotationEditingEngine,
   AnnotationPointerInput,
   AnnotationModifierKeys,
+  AnnotationHandleDefinition,
 } from "supervision-js-core";
 import { DetectionPickTarget, MediaInteractionMode } from "supervision-js-core";
 
@@ -108,6 +109,10 @@ export interface PixiInteractionLayer {
     selection: DetectionSelectionOptions | null,
   ): DetectionPickResult | null;
   getState(): PixiInteractionLayerState;
+  /** The primary selection's handle at a media point, as a press would hit it. */
+  getSelectedHandleAt(
+    point: DetectionPickPoint,
+  ): AnnotationHandleDefinition | undefined;
   cycleSelection(direction?: 1 | -1): DetectionPickResult | null;
   pointerCancel(pointerId: number): void;
   pointerCaptureLost(
@@ -274,6 +279,10 @@ export function createPixiInteractionLayer(options: {
 
     getState() {
       return createState();
+    },
+
+    getSelectedHandleAt(point) {
+      return selectedHandleAt(point);
     },
 
     cycleSelection(direction = 1) {

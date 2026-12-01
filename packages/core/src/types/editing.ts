@@ -235,9 +235,11 @@ export interface AnnotationEditingPreviewStyleContext {
 }
 
 /**
- * How far the pointer guides reach. `"media"` spans the media only.
- * `"viewport"` spans the whole renderer viewport, the margin around the
- * media included, and follows the pointer over that margin too.
+ * How far the pointer guides reach. `"media"` spans the whole media and shows
+ * only while the pointer is over it. `"viewport"` spans the whole renderer
+ * viewport, the margin around the media included, and follows the pointer
+ * over that margin too. (A label's `LabelBoundary` `"media"` is narrower: the
+ * part of the media the viewport shows.)
  */
 export type AnnotationGuideExtent = "media" | "viewport";
 
@@ -254,8 +256,13 @@ export interface AnnotationGuideContext {
    * marquee is dragged. `Idle` when there is none or no editing engine.
    */
   readonly gestureKind: AnnotationGestureStateKind;
-  /** The detection under the pointer, or null over empty media and the margin. */
+  /**
+   * The detection under the pointer, or null over empty media and the margin.
+   * Selection handles are not picks: see `hoveredHandle`.
+   */
   readonly hoveredPick: DetectionPickResult | null;
+  /** Kind of the selected annotation's handle under the pointer, or null. */
+  readonly hoveredHandle: AnnotationHandleKind | null;
 }
 
 /** Renderer-neutral presentation for editing affordances and previews. */
@@ -345,9 +352,11 @@ export interface AnnotationOverlayStyle {
     readonly extent?: AnnotationGuideExtent;
     /**
      * When the lines show. Defaults to while the editing engine has a
-     * creation tool. A predicate is read each time the overlay draws: on
-     * pointer moves, hover, selection and gesture changes, viewport moves,
-     * and presentation updates.
+     * creation tool and a detection frame is loaded. Set to `true` or a
+     * predicate to show them in any mode, with or without an editing engine;
+     * they then follow every pointer move and stay under a still pointer
+     * through pans and zooms. The renderer may call the predicate on any
+     * overlay draw, so derive the answer from the context it receives.
      */
     readonly visible?: boolean | ((context: AnnotationGuideContext) => boolean);
   };

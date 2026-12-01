@@ -3,10 +3,12 @@ import {
   BaseFocusStyle,
   FocusTargetMode,
   AnnotationGestureStateKind,
+  AnnotationHandleKind,
   createAnnotationEditingEngine,
   type AnnotationEditingEngine,
   type AnnotationEditingState,
   type AnnotationGuideContext,
+  type Detection,
   type LabelBoundary,
   type LabelStyle,
   type Point,
@@ -329,6 +331,12 @@ function recordDrawsAndRenders() {
   return log;
 }
 
+const SUBJECT: Detection = {
+  className: "player",
+  id: "player-7",
+  rect: { height: 100, width: 50, x: 100, y: 90 },
+};
+
 describe("viewport overlays on a still image", () => {
   // 1280x720 media contained in 640x480: half scale, 60px margins above and
   // below the picture.
@@ -463,6 +471,7 @@ describe("viewport overlays on a still image", () => {
     expect(visible).toHaveBeenLastCalledWith({
       creationTool: false,
       gestureKind: AnnotationGestureStateKind.Idle,
+      hoveredHandle: null,
       hoveredPick: null,
       overMedia: false,
       point: { x: 200, y: -80 },
@@ -484,7 +493,13 @@ describe("viewport overlays on a still image", () => {
 
     // Over host UI on top of the scene, the guides go.
     clearGuideLines();
-    move(100, 20, [{}, shadowHost]);
+    trackPointer({
+      clientX: 100,
+      clientY: 20,
+      composedPath: () => [{}, shadowHost],
+      target: shadowHost,
+    });
+    dom.listeners.get("pointerleave")!({});
     expect(guideLines()).toEqual([]);
     expect(canvas.style).toMatchObject({
       clipPath: "inset(0px 0px 120px 0px)",
@@ -570,6 +585,170 @@ describe("viewport overlays on a still image", () => {
     move(100, 20);
     expect(guideLines()).toEqual([]);
     expect(renderer.getRenderCount()).toBe(renders + 3);
+
+    renderer.destroy();
+  });
+
+  /** Sends one move through the window and the backdrop, as a browser does. */
+  function createMover(dom: ReturnType<typeof installBackdropDom>) {
+    const trackPointer = windowPointerTracker();
+    return (clientX: number, clientY: number) => {
+      const event = {
+        clientX,
+        clientY,
+        composedPath: () => [pixiMock.canvasInstances[0], dom.backdrop],
+        target: pixiMock.canvasInstances[0],
+      };
+      trackPointer(event);
+      dom.listeners.get("pointermove")!(event);
+    };
+  }
+
+  it("moves only the guides on a guide-only move", async () => {
+    const dom = installBackdropDom();
+    const previewOverlay = vi.fn(() => null);
+    const renderer = await createStillRenderer({
+      annotationOverlayStyle: {
+        guide: {
+          extent: "viewport",
+          shadowStroke: guideStroke,
+          stroke: guideStroke,
+          visible: true,
+        },
+      },
+      container: createContainer(),
+      detectionFrames: [{ detections: [SUBJECT], mediaTime: 0 }],
+      editingEngine: createAnnotationEditingEngine(),
+      previewOverlay,
+    });
+    renderer.setSelectedDetection({ detectionId: SUBJECT.id! });
+    const handles = pixiMock.graphicsInstances.find(
+      (graphics) => graphics.circle.mock.calls.length > 0,
+    )!;
+    expect(handles).toBeDefined();
+    handles.clear.mockClear();
+    handles.circle.mockClear();
+    previewOverlay.mockClear();
+    clearGuideLines();
+    const renders = renderer.getRenderCount() ?? 0;
+
+    const move = createMover(dom);
+    move(100, 20);
+    move(120, 30);
+
+    expect(guideLines().slice(-2)).toEqual([
+      [0, -60, 1280, -60],
+      [240, -120, 240, 840],
+    ]);
+    expect(renderer.getRenderCount()).toBe(renders + 2);
+    expect(handles.clear).not.toHaveBeenCalled();
+    expect(handles.circle).not.toHaveBeenCalled();
+    expect(previewOverlay).not.toHaveBeenCalled();
+
+    renderer.destroy();
+  });
+
+  it("keeps media guides under a still pointer through pans and zooms", async () => {
+    const dom = installBackdropDom();
+    const renderer = await createStillRenderer({
+      annotationOverlayStyle: {
+        guide: {
+          shadowStroke: guideStroke,
+          stroke: guideStroke,
+          visible: true,
+        },
+      },
+      container: createContainer(),
+      editingEngine: createAnnotationEditingEngine(),
+    });
+    const move = createMover(dom);
+    const expectGuidesUnder = (screen: Point) => {
+      const { x, y } = renderer.screenToMedia(screen);
+      expect(guideLines().slice(0, 2)).toEqual([
+        [0, y, 1280, y],
+        [x, 0, x, 720],
+      ]);
+      clearGuideLines();
+    };
+
+    clearGuideLines();
+    move(100, 100);
+    expectGuidesUnder({ x: 100, y: 100 });
+    renderer.panViewportBy(0, 10);
+    expectGuidesUnder({ x: 100, y: 100 });
+    renderer.zoomViewportAt({ x: 320, y: 240 }, 2);
+    expectGuidesUnder({ x: 100, y: 100 });
+
+    renderer.destroy();
+  });
+
+  it("tells the predicate which selected handle the pointer is over", async () => {
+    const dom = installBackdropDom();
+    const visible = vi.fn(
+      ({ creationTool, hoveredHandle, hoveredPick }: AnnotationGuideContext) =>
+        creationTool || (hoveredPick === null && hoveredHandle === null),
+    );
+    const renderer = await createStillRenderer({
+      annotationOverlayStyle: {
+        guide: {
+          extent: "viewport",
+          shadowStroke: guideStroke,
+          stroke: guideStroke,
+          visible,
+        },
+      },
+      container: createContainer(),
+      detectionFrames: [{ detections: [SUBJECT], mediaTime: 0 }],
+      editingEngine: createAnnotationEditingEngine(),
+    });
+    renderer.setSelectedDetection({ detectionId: SUBJECT.id! });
+    const move = createMover(dom);
+
+    // The box's top-left corner handle, at media (75, 40).
+    const corner = renderer.mediaToScreen({ x: 75, y: 40 });
+    clearGuideLines();
+    move(corner.x, corner.y);
+    expect(visible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hoveredHandle: AnnotationHandleKind.Resize }),
+    );
+    expect(guideLines()).toEqual([]);
+
+    move(10, 10);
+    expect(visible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hoveredHandle: null }),
+    );
+    expect(guideLines()).not.toEqual([]);
+
+    renderer.destroy();
+  });
+
+  it("draws guides a host enables without an editing engine", async () => {
+    const dom = installBackdropDom();
+    const renderer = await createStillRenderer({
+      container: createContainer(),
+    });
+    // Nothing is tracked or drawn until the host asks for guides.
+    expect(
+      domMock.windowAddEventListener.mock.calls.some(
+        ([name]) => name === "pointermove",
+      ),
+    ).toBe(false);
+
+    renderer.setPresentation({
+      annotationOverlayStyle: {
+        guide: {
+          shadowStroke: guideStroke,
+          stroke: guideStroke,
+          visible: true,
+        },
+      },
+    });
+    clearGuideLines();
+    createMover(dom)(100, 100);
+    expect(guideLines().slice(0, 2)).toEqual([
+      [0, 80, 1280, 80],
+      [200, 0, 200, 720],
+    ]);
 
     renderer.destroy();
   });

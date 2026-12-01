@@ -75,7 +75,10 @@ import { installPixiFilterBindings } from "./pixi-filter-bindings";
 import { createPixiFocusLayer } from "./pixi-focus-layer";
 import { createPixiAnnotationAntialiasLayer } from "./pixi-annotation-antialias-layer";
 import { resolvePixiAnnotationAntialiasResolution } from "./pixi-annotation-antialias";
-import { createPixiInteractionLayer } from "./pixi-interaction-layer";
+import {
+  createPixiInteractionLayer,
+  type PixiInteractionLayerState,
+} from "./pixi-interaction-layer";
 import { createPixiInteractionPresentationLayer } from "./pixi-interaction-presentation-layer";
 import {
   createPixiLabelLayer,
@@ -97,6 +100,7 @@ import {
 } from "./pixi-region-layer";
 import {
   createPixiAnnotationOverlayLayer,
+  type PixiAnnotationGuideDrawContext,
   type PixiAnnotationHandleBounds,
 } from "./pixi-annotation-overlay-layer";
 import {
@@ -715,6 +719,12 @@ export async function createPixiMediaScene(
     interactionSlot.order,
   );
   const handleSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Handle);
+  // Guides keep their place just above the handles they used to share a
+  // surface with.
+  const guideSlot = createPixiSceneLayerSlot(
+    PixiSceneLayerKind.Guide,
+    handleSlot.order,
+  );
   const labelSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Label);
   const layerSlots = [
     mediaSlot,
@@ -727,6 +737,7 @@ export async function createPixiMediaScene(
     focusSlot,
     previewSlot,
     handleSlot,
+    guideSlot,
     interactionSlot,
     interactionLabelSlot,
     labelSlot,
@@ -1343,13 +1354,13 @@ export async function createPixiMediaScene(
    */
   function redrawViewportOverlays() {
     if (isDestroyed || !hasPresentedSample) return;
-    if (annotationOverlayLayer.getGuideExtent() === "viewport") {
-      drawAnnotationOverlay(currentMediaTime, overlayNow());
-    }
-    if (labelLayer?.keepsLabelsWithin()) {
-      labelLayer.drawFrame(currentMediaTime, viewportScale);
-    }
-    interactionPresentationLayer?.relayoutLabels();
+    const keptLabels = labelLayer?.keepsLabelsWithin() ?? false;
+    const keptInteractionLabels =
+      interactionPresentationLayer?.keepsLabelsWithin() ?? false;
+    if (!tracksViewportPointer && !keptLabels && !keptInteractionLabels) return;
+    if (tracksViewportPointer) drawGuidesOnly();
+    if (keptLabels) labelLayer?.drawFrame(currentMediaTime, viewportScale);
+    if (keptInteractionLabels) interactionPresentationLayer?.relayoutLabels();
     syncOverlayBounds();
   }
 
@@ -1392,8 +1403,56 @@ export async function createPixiMediaScene(
       viewportPointer === drawnViewportPointer
     )
       return;
-    drawAnnotationOverlay(currentMediaTime, overlayNow());
+    drawGuidesOnly();
     renderOnChange();
+  }
+
+  /** Moves the guides alone; the rest of the overlay stays as drawn. */
+  function drawGuidesOnly() {
+    annotationOverlayLayer.drawGuides(
+      resolveGuideDrawContext(
+        annotationDetectionTimeline.selectFrame(currentMediaTime),
+        interactionLayer?.getState(),
+      ),
+    );
+    syncOverlayBounds();
+  }
+
+  function resolveGuideDrawContext(
+    frame: DetectionFrame | undefined,
+    interactionState: PixiInteractionLayerState | undefined,
+  ): PixiAnnotationGuideDrawContext {
+    drawnViewportPointer = viewportPointer;
+    const pointer = interactionState?.pointerPoint ?? null;
+    const base = {
+      frame,
+      hoveredPick: interactionState?.hoveredPick ?? null,
+      marquee: interactionState?.marqueeRect ?? null,
+      mediaHeight,
+      mediaWidth,
+      pointer,
+      viewportScale,
+    };
+    if (!tracksViewportPointer) return base;
+    // Guides that follow the pointer read it from the screen each draw, so a
+    // pan or zoom under a still cursor keeps them under it.
+    const container = resolveContainerMediaBounds();
+    const viewportMediaPointer =
+      container && viewportPointer ? screenPointToMedia(viewportPointer) : null;
+    return {
+      ...base,
+      hoveredHandle: viewportMediaPointer
+        ? (interactionLayer?.getSelectedHandleAt(viewportMediaPointer)?.kind ??
+          null)
+        : null,
+      viewportBounds: container && {
+        left: container.x,
+        top: container.y,
+        right: container.x + container.width,
+        bottom: container.y + container.height,
+      },
+      viewportPointer: viewportMediaPointer,
+    };
   }
 
   function handleViewportPointerLeave() {
@@ -1708,6 +1767,7 @@ export async function createPixiMediaScene(
         annotationOverlayLayer.attachGraphics(annotationOverlay);
         handleSlot.setDisplay(annotationOverlay);
       }
+      attachGuideDisplay();
       const interactionPresentationDisplay =
         interactionPresentationLayer?.createDisplay({
           height: mediaHeight,
@@ -2040,6 +2100,7 @@ export async function createPixiMediaScene(
       const guideExtent = annotationOverlayLayer.getGuideExtent();
       annotationOverlayLayer.setStyle(presentation.annotationOverlayStyle);
       syncViewportPointerTracking();
+      if (mediaScene && attachGuideDisplay()) syncSceneChildren();
       // Viewport guides keep the surface host-sized; give it back at once.
       if (annotationOverlayLayer.getGuideExtent() !== guideExtent) {
         applyViewportTransform();
@@ -3113,33 +3174,13 @@ export async function createPixiMediaScene(
       drawnPreviewOverlayContent =
         describePreviewOverlayContent(previewOverlay);
     }
-    const container = tracksViewportPointer
-      ? resolveContainerMediaBounds()
-      : undefined;
-    drawnViewportPointer = viewportPointer;
     const handleBounds = annotationOverlayLayer.draw({
-      frame,
-      hoveredPick: interactionState?.hoveredPick ?? null,
-      marquee: interactionState?.marqueeRect ?? null,
-      mediaHeight,
-      mediaWidth,
+      ...resolveGuideDrawContext(frame, interactionState),
       now: overlayNowMs,
-      pointer: interactionState?.pointerPoint ?? null,
       previewOverlay,
       selectedDetectionIds: (interactionState?.selectedPicks ?? []).flatMap(
         ({ detection }) => (detection.id === undefined ? [] : [detection.id]),
       ),
-      viewportBounds: container && {
-        left: container.x,
-        top: container.y,
-        right: container.x + container.width,
-        bottom: container.y + container.height,
-      },
-      viewportPointer:
-        container && viewportPointer
-          ? screenPointToMedia(viewportPointer)
-          : null,
-      viewportScale,
       visibility: currentVisibility,
     });
     if (
@@ -3503,6 +3544,20 @@ export async function createPixiMediaScene(
     }
 
     return labelLayer;
+  }
+
+  /**
+   * Guides the host enables get a surface of their own, with or without an
+   * editing engine, so moving them redraws nothing else. Reports whether one
+   * was added.
+   */
+  function attachGuideDisplay() {
+    if (guideSlot.getDisplay() || !annotationOverlayLayer.guidesFollowPointer())
+      return false;
+    const guides: PixiGraphics = new Graphics();
+    annotationOverlayLayer.attachGuideGraphics(guides);
+    guideSlot.setDisplay(guides);
+    return true;
   }
 
   function attachLabelLayerDisplay() {

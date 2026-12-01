@@ -144,6 +144,8 @@ export interface PixiInteractionPresentationLayer {
   getViewportLabelBounds(): ReturnType<
     ReturnType<typeof createPixiLabelLayer>["getViewportLabelBounds"]
   >;
+  /** Whether a drawn label is kept within a boundary. */
+  keepsLabelsWithin(): boolean;
   /** Place kept labels again after the viewport moved. */
   relayoutLabels(): void;
   releaseMaskTexture(texture: PixiTexture): void;
@@ -248,6 +250,10 @@ export function createPixiInteractionPresentationLayer(options: {
 
     getViewportLabelBounds() {
       return labelLayer.getViewportLabelBounds();
+    },
+
+    keepsLabelsWithin() {
+      return !isDestroyed && labelLayer.keepsLabelsWithin();
     },
 
     relayoutLabels() {
