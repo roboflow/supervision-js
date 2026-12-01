@@ -74,8 +74,10 @@ export interface LabelDrawInstruction {
    * would cross an edge, the label flips to the other side of its rectangle on
    * that axis: above and below for the vertical placements, and from left- to
    * right-aligned horizontally. Where neither side fits, it shifts inside.
-   * `Center` only shifts. Omit to place the label as requested, where the
-   * edge of the media can cut it off. Applies before `layout`.
+   * `Center` only shifts. A label whose rectangle lies wholly outside the
+   * area is placed as requested, out of view with it. Omit to place every
+   * label as requested, where the edge of the media can cut it off. Applies
+   * before `layout`. The browser renderer honors it.
    */
   readonly keepWithin?: LabelBoundary;
   /**

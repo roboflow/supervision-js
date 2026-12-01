@@ -55,14 +55,17 @@ left-aligned to right-aligned. A label for a point, such as a keypoint name,
 flips to the left of the point at the right edge and below it at the top edge.
 Where neither side fits, the label shifts inside, keeping its top-left corner
 visible when it is larger than the area. `Center` labels only shift. The flip
-applies before a `layout` callback, which receives the kept position.
+applies before a `layout` callback, which receives the kept position. A label
+whose box is wholly outside the area, such as one scrolled out of a zoomed
+view, stays beside its box out of view rather than piling up at the edge.
 
 `"media"` keeps the label on the part of the media the viewport shows, so it
 follows pans and zooms. `"viewport"` keeps it inside the whole renderer
-viewport and lets it draw over the margin around the media. The canvas grows to
-cover a label there and then stays host-sized, moving only its crop, so a hover
-label crossing in and out of the margin never reallocates it. `keepWithin` is
-opt-in: without it, placement is unchanged.
+viewport and lets it draw over the margin around the media; a hover label
+crossing in and out of the margin does not resize the drawing surface. A pan
+moves only the kept labels, and a label being dragged stays on its dragged box.
+`keepWithin` is opt-in: without it, placement is unchanged. It is honored by
+the browser renderer.
 Labels from an interaction style, such as a hovered keypoint's name, take the
 same option on their instruction.
 
