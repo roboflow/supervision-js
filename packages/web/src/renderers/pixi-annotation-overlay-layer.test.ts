@@ -969,4 +969,181 @@ describe("Pixi annotation overlay presentation", () => {
       width: 3,
     });
   });
+
+  describe("pointer guides", () => {
+    const solid = {
+      shadowStroke: { alpha: 0.5, color: 0x000000, width: 3 },
+      stroke: { alpha: 1, color: 0xffffff, width: 1 },
+    };
+    const frame = {
+      detections: [
+        { id: "box-1", rect: { height: 20, width: 30, x: 40, y: 50 } },
+      ],
+      mediaTime: 0,
+    };
+    const base = {
+      frame,
+      marquee: null,
+      mediaHeight: 100,
+      mediaWidth: 200,
+      now: 0,
+      selectedDetectionIds: [],
+      viewportScale: 1,
+    };
+    const lines = (graphics: ReturnType<typeof createGraphicsMock>) =>
+      graphics.moveTo.mock.calls.map(([x, y], index) => [
+        x,
+        y,
+        ...graphics.lineTo.mock.calls[index]!,
+      ]);
+    const engine = (
+      overrides: Partial<{
+        creating: boolean;
+        kind: AnnotationGestureStateKind;
+      }> = {},
+    ) =>
+      ({
+        getState: () => ({
+          activeDetectionId: null,
+          activeHandleId: null,
+          kind: overrides.kind ?? AnnotationGestureStateKind.Idle,
+          pointerId: null,
+          preview: null,
+        }),
+        hasCreationTool: () => overrides.creating ?? false,
+      }) as never;
+
+    it("keeps the default: media guides while a creation tool is set", () => {
+      for (const creating of [true, false]) {
+        const graphics = createGraphicsMock();
+        const layer = createPixiAnnotationOverlayLayer(engine({ creating }), {
+          guide: solid,
+        });
+        layer.attachGraphics(graphics as never);
+        layer.draw({
+          ...base,
+          pointer: { x: 60, y: 30 },
+          viewportBounds: { left: -50, top: -40, right: 250, bottom: 140 },
+          viewportPointer: { x: 60, y: 30 },
+        });
+        expect(lines(graphics)).toEqual(
+          creating
+            ? [
+                [0, 30, 200, 30],
+                [60, 0, 60, 100],
+                [0, 30, 200, 30],
+                [60, 0, 60, 100],
+              ]
+            : [],
+        );
+        expect(layer.getViewportGuideBounds()).toBeUndefined();
+      }
+    });
+
+    it("spans the whole viewport and follows the pointer over the margin", () => {
+      const graphics = createGraphicsMock();
+      const viewportBounds = { left: -50, top: -40, right: 250, bottom: 140 };
+      const layer = createPixiAnnotationOverlayLayer(undefined, {
+        guide: { ...solid, extent: "viewport", visible: true },
+      });
+      layer.attachGraphics(graphics as never);
+      expect(layer.getGuideExtent()).toBe("viewport");
+
+      // Over the margin above the media, where the hit area reports nothing.
+      layer.draw({
+        ...base,
+        pointer: null,
+        viewportBounds,
+        viewportPointer: { x: 230, y: -20 },
+      });
+
+      expect(lines(graphics)).toEqual([
+        [-50, -20, 250, -20],
+        [230, -40, 230, 140],
+        [-50, -20, 250, -20],
+        [230, -40, 230, 140],
+      ]);
+      expect(graphics.stroke).toHaveBeenNthCalledWith(1, solid.shadowStroke);
+      expect(graphics.stroke).toHaveBeenNthCalledWith(4, solid.stroke);
+      expect(layer.getViewportGuideBounds()).toEqual(viewportBounds);
+
+      graphics.moveTo.mockClear();
+      graphics.lineTo.mockClear();
+      layer.draw({
+        ...base,
+        pointer: null,
+        viewportBounds,
+        viewportPointer: null,
+      });
+      expect(lines(graphics)).toEqual([]);
+      expect(layer.getViewportGuideBounds()).toBeUndefined();
+    });
+
+    it("asks the visibility predicate with what the renderer knows", () => {
+      const visible = vi.fn(() => false);
+      const hoveredPick = {
+        detection: frame.detections[0]!,
+        detectionIndex: 0,
+        frame,
+        mediaTime: 0,
+        point: { x: 40, y: 50 },
+        target: "box",
+      } as never;
+      const graphics = createGraphicsMock();
+      // The marquee draws as a filled rectangle.
+      Object.assign(graphics, { rect: vi.fn(() => graphics) });
+      const viewportBounds = { left: -50, top: -40, right: 250, bottom: 140 };
+      const draw = (
+        layer: ReturnType<typeof createPixiAnnotationOverlayLayer>,
+        overrides: Partial<Parameters<typeof layer.draw>[0]>,
+      ) =>
+        layer.draw({
+          ...base,
+          pointer: null,
+          viewportBounds,
+          viewportPointer: { x: 40, y: 50 },
+          ...overrides,
+        });
+
+      const moving = createPixiAnnotationOverlayLayer(
+        engine({ kind: AnnotationGestureStateKind.Moving }),
+        { guide: { ...solid, extent: "viewport", visible } },
+      );
+      moving.attachGraphics(graphics as never);
+      draw(moving, { hoveredPick });
+      expect(visible).toHaveBeenLastCalledWith({
+        creationTool: false,
+        gestureKind: AnnotationGestureStateKind.Moving,
+        hoveredPick,
+        overMedia: true,
+        point: { x: 40, y: 50 },
+      });
+
+      const idle = createPixiAnnotationOverlayLayer(
+        engine({ creating: true }),
+        {
+          guide: { ...solid, extent: "viewport", visible },
+        },
+      );
+      idle.attachGraphics(graphics as never);
+      draw(idle, {
+        marquee: { height: 10, width: 10, x: 0, y: 0 },
+        viewportPointer: { x: 210, y: 50 },
+      });
+      expect(visible).toHaveBeenLastCalledWith({
+        creationTool: true,
+        gestureKind: AnnotationGestureStateKind.DragSelecting,
+        hoveredPick: null,
+        overMedia: false,
+        point: { x: 210, y: 50 },
+      });
+      expect(graphics.moveTo).not.toHaveBeenCalled();
+      expect(idle.getViewportGuideBounds()).toBeUndefined();
+
+      visible.mockReturnValue(true);
+      draw(idle, {});
+      expect(lines(graphics)).toHaveLength(4);
+      expect(idle.getViewportGuideBounds()).toEqual(viewportBounds);
+    });
+  });
 });

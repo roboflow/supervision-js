@@ -98,6 +98,7 @@ export {
   type KeypointStyleContext,
   type LabelBackgroundStyle,
   type LabelAnnotationRenderer,
+  type LabelBoundary,
   type LabelDrawInstruction,
   type LabelOffsetStyle,
   LabelPlacement,

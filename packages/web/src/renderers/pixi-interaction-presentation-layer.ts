@@ -32,7 +32,10 @@ import { MAX_ID_MASK_PALETTE_ENTRIES } from "#render-preparation/mask-frame-comp
 import { PreparedMaskFrameKind } from "#render-preparation/mask-frame-artifact";
 import type { PreparedIdMaskFrame } from "#render-preparation/mask-frame-artifact";
 import { createPixiBoxLayer } from "#renderers/pixi-box-layer";
-import { createPixiLabelLayer } from "#renderers/pixi-label-layer";
+import {
+  createPixiLabelLayer,
+  type PixiLabelBoundaryResolver,
+} from "#renderers/pixi-label-layer";
 import { createPixiVectorLayer } from "#renderers/pixi-vector-layer";
 import { BaseInteractionStyle } from "supervision-js-core";
 import type { BoxStyle } from "supervision-js-core";
@@ -137,6 +140,12 @@ export interface PixiInteractionPresentationLayer {
   }): PixiContainer;
   getLabelDisplay(): PixiContainer | null;
   drawFrame(context: PixiInteractionPresentationLayerFrameContext): void;
+  /** Union of the visible labels kept within the viewport, in media pixels. */
+  getViewportLabelBounds(): ReturnType<
+    ReturnType<typeof createPixiLabelLayer>["getViewportLabelBounds"]
+  >;
+  /** Place kept labels again after the viewport moved. */
+  relayoutLabels(): void;
   releaseMaskTexture(texture: PixiTexture): void;
   setInteractionStyle(
     interactionStyle: InteractionStyle | null | undefined,
@@ -163,6 +172,7 @@ export function createPixiInteractionPresentationLayer(options: {
   readonly UniformGroup?: UniformGroupConstructor;
   readonly interactionStyle?: InteractionStyle | null;
   readonly isDetectionVisible?: (detection: Detection) => boolean;
+  readonly getLabelBoundary?: PixiLabelBoundaryResolver;
 }): PixiInteractionPresentationLayer {
   let interactionStyle: InteractionStyle | null =
     options.interactionStyle === undefined
@@ -197,6 +207,7 @@ export function createPixiInteractionPresentationLayer(options: {
     Graphics: options.Graphics,
     Text: options.Text,
     detectionTimeline: syntheticTimeline,
+    getBoundary: options.getLabelBoundary,
     labelStyle,
   });
   const vectorLayer = createPixiVectorLayer({
@@ -233,6 +244,15 @@ export function createPixiInteractionPresentationLayer(options: {
 
     getLabelDisplay() {
       return labelDisplay;
+    },
+
+    getViewportLabelBounds() {
+      return labelLayer.getViewportLabelBounds();
+    },
+
+    relayoutLabels() {
+      if (isDestroyed || !labelLayer.keepsLabelsWithin()) return;
+      labelLayer.drawFrame(currentMediaTime, viewportScale);
     },
 
     destroy() {

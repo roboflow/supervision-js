@@ -318,6 +318,24 @@ describe("base presentation styles", () => {
     });
   });
 
+  it("passes the label boundary through to every instruction", () => {
+    const detection = {
+      className: "person",
+      rect: { height: 40, width: 20, x: 10, y: 12 },
+    };
+    const context = { detectionIndex: 0, frame, mediaTime: 0.25 };
+
+    expect(
+      new BaseLabelStyle({ keepWithin: "viewport" }).resolve(
+        detection,
+        context,
+      ),
+    ).toMatchObject({ keepWithin: "viewport", text: "person" });
+    expect(new BaseLabelStyle().resolve(detection, context)).not.toHaveProperty(
+      "keepWithin",
+    );
+  });
+
   it("preserves top-only label corner configuration", () => {
     const style = new BaseLabelStyle({
       background: { color: 0x312e81, topCornersOnly: true },

@@ -3,13 +3,18 @@ import {
   BaseFocusStyle,
   FocusTargetMode,
   AnnotationGestureStateKind,
+  createAnnotationEditingEngine,
   type AnnotationEditingEngine,
   type AnnotationEditingState,
+  type AnnotationGuideContext,
+  type LabelBoundary,
+  type LabelStyle,
   type PreviewOverlayData,
 } from "supervision-js-core";
 
 import {
   createRenderer,
+  domMock,
   flushPixiTicker,
   pixiMock,
   resetMocks,
@@ -322,6 +327,192 @@ function recordDrawsAndRenders() {
   });
   return log;
 }
+
+describe("viewport overlays on a still image", () => {
+  // 1280x720 media contained in 640x480: half scale, 60px margins above and
+  // below the picture.
+  const createContainer = () => ({
+    appendChild: domMock.appendChild,
+    clientHeight: 480,
+    clientWidth: 640,
+  });
+  const guideStroke = { alpha: 1, color: 0xabcdef, width: 1 };
+
+  /** Gives the scene's backdrop the DOM it reads the pointer through. */
+  function installBackdropDom() {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const createElement = domMock.createElement.getMockImplementation()!;
+    domMock.createElement.mockImplementation((tag: string) => {
+      const element = createElement(tag);
+      if (tag !== "div") return element;
+      return Object.assign(element, {
+        addEventListener: vi.fn((name: string, listener: () => void) =>
+          listeners.set(name, listener),
+        ),
+        contains: () => true,
+        getBoundingClientRect: () => ({
+          height: 480,
+          left: 0,
+          top: 0,
+          width: 640,
+        }),
+        removeEventListener: vi.fn(),
+      });
+    });
+    return listeners;
+  }
+
+  /** Lines the overlay drew with the guide stroke since the last clear. */
+  function guideLines() {
+    const overlay = pixiMock.graphicsInstances.find((graphics) =>
+      graphics.stroke.mock.calls.some(([stroke]) => stroke?.color === 0xabcdef),
+    );
+    if (!overlay) return [];
+    return overlay.moveTo.mock.calls.map(([x, y], index) => [
+      x,
+      y,
+      ...overlay.lineTo.mock.calls[index]!,
+    ]);
+  }
+
+  function clearGuideLines() {
+    for (const graphics of pixiMock.graphicsInstances) {
+      graphics.moveTo.mockClear();
+      graphics.lineTo.mockClear();
+      graphics.stroke.mockClear();
+    }
+  }
+
+  it("draws guides across the margin around the media and keeps the canvas allocated", async () => {
+    const backdropListeners = installBackdropDom();
+    const visible = vi.fn(
+      (context: AnnotationGuideContext) =>
+        context.gestureKind === AnnotationGestureStateKind.Idle,
+    );
+    const renderer = await createStillRenderer({
+      annotationOverlayStyle: {
+        guide: {
+          extent: "viewport",
+          shadowStroke: guideStroke,
+          stroke: guideStroke,
+          visible,
+        },
+      },
+      container: createContainer(),
+      editingEngine: createAnnotationEditingEngine(),
+    });
+    const canvas = pixiMock.canvasInstances[0]!;
+    const trackPointer = domMock.windowAddEventListener.mock.calls.find(
+      ([name, , capture]) => name === "pointermove" && capture === true,
+    )?.[1] as (event: unknown) => void;
+    expect(trackPointer).toBeTypeOf("function");
+    const move = (clientX: number, clientY: number) => {
+      const event = { clientX, clientY, target: canvas };
+      trackPointer(event);
+      backdropListeners.get("pointermove")!(event);
+    };
+
+    // The surface is host-sized from the start; only its crop follows guides.
+    expect(pixiMock.rendererResize).toHaveBeenLastCalledWith(640, 480, 1);
+    expect(canvas.style).toMatchObject({
+      clipPath: "inset(0px 0px 120px 0px)",
+      top: "60px",
+    });
+    pixiMock.rendererResize.mockClear();
+    clearGuideLines();
+    const renders = renderer.getRenderCount() ?? 0;
+
+    // Above the picture, where the media's hit area never sees the pointer.
+    move(100, 20);
+    expect(guideLines()).toEqual([
+      [0, -80, 1280, -80],
+      [200, -120, 200, 840],
+      [0, -80, 1280, -80],
+      [200, -120, 200, 840],
+    ]);
+    expect(visible).toHaveBeenLastCalledWith({
+      creationTool: false,
+      gestureKind: AnnotationGestureStateKind.Idle,
+      hoveredPick: null,
+      overMedia: false,
+      point: { x: 200, y: -80 },
+    });
+    expect(canvas.style).toMatchObject({
+      clipPath: "inset(0px 0px 0px 0px)",
+      left: "0px",
+      top: "0px",
+    });
+    expect(renderer.getRenderCount()).toBe(renders + 1);
+
+    // A pan moves the media under a pointer that stays put.
+    clearGuideLines();
+    renderer.panViewportBy(0, 10);
+    expect(guideLines().slice(0, 2)).toEqual([
+      [0, -100, 1280, -100],
+      [200, -140, 200, 820],
+    ]);
+
+    clearGuideLines();
+    backdropListeners.get("pointerleave")!({});
+    expect(guideLines()).toEqual([]);
+    expect(canvas.style).toMatchObject({
+      clipPath: "inset(0px 0px 120px 0px)",
+      top: "70px",
+    });
+    expect(pixiMock.rendererResize).not.toHaveBeenCalled();
+
+    renderer.destroy();
+    expect(domMock.windowRemoveEventListener).toHaveBeenCalledWith(
+      "pointermove",
+      trackPointer,
+      true,
+    );
+  });
+
+  it.each<[LabelBoundary | undefined, string, number]>([
+    [undefined, "60px", 360],
+    ["media", "60px", 360],
+    ["viewport", "52px", 368],
+  ])(
+    "lets a label kept within %s draw over the margin it needs",
+    async (keepWithin, top, height) => {
+      const renderer = await createStillRenderer({
+        container: createContainer(),
+        detectionFrames: [
+          {
+            detections: [
+              // Its top edge is the picture's top edge.
+              { id: "edge", rect: { height: 20, width: 50, x: 100, y: 10 } },
+            ],
+            mediaTime: 0,
+          },
+        ],
+        labelStyle: {
+          resolve: (detection) => ({
+            keepWithin,
+            rect: detection.rect!,
+            text: "player",
+          }),
+        } satisfies LabelStyle,
+      });
+      await renderer.refresh();
+      const canvas = pixiMock.canvasInstances[0]!;
+      const label = pixiMock.textInstances.find(
+        (text) => text.text === "player",
+      )!;
+
+      // Requested above the box; the media keeps it below, the viewport
+      // keeps it above, over the margin.
+      expect(label.y).toBe(
+        keepWithin === "media" ? 20 : keepWithin === "viewport" ? -16 : 0,
+      );
+      expect(canvas.style.top).toBe(top);
+      expect(pixiMock.rendererResize).toHaveBeenLastCalledWith(640, height, 1);
+
+      renderer.destroy();
+    },
+  );
+});
 
 function createEditingEngineStub() {
   let currentState: AnnotationEditingState = {

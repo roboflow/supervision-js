@@ -234,6 +234,30 @@ export interface AnnotationEditingPreviewStyleContext {
   readonly viewportScale: number;
 }
 
+/**
+ * How far the pointer guides reach. `"media"` spans the media only.
+ * `"viewport"` spans the whole renderer viewport, the margin around the
+ * media included, and follows the pointer over that margin too.
+ */
+export type AnnotationGuideExtent = "media" | "viewport";
+
+/** What the renderer knows when it decides whether to draw the pointer guides. */
+export interface AnnotationGuideContext {
+  /** Pointer in media pixels; outside the media bounds over the margin. */
+  readonly point: Point;
+  /** Whether the pointer is over the media rather than the margin around it. */
+  readonly overMedia: boolean;
+  /** Whether the editing engine has a creation tool set. */
+  readonly creationTool: boolean;
+  /**
+   * The gesture in progress: the editing engine's, or `DragSelecting` while a
+   * marquee is dragged. `Idle` when there is none or no editing engine.
+   */
+  readonly gestureKind: AnnotationGestureStateKind;
+  /** The detection under the pointer, or null over empty media and the margin. */
+  readonly hoveredPick: DetectionPickResult | null;
+}
+
 /** Renderer-neutral presentation for editing affordances and previews. */
 export interface AnnotationOverlayStyle {
   readonly editingPreview?: {
@@ -313,9 +337,19 @@ export interface AnnotationOverlayStyle {
   readonly marquee?: {
     readonly fill?: BoxFillStyle;
   };
+  /** Dashed crosshair lines through the pointer. */
   readonly guide?: {
     readonly stroke?: BoxStrokeStyle;
     readonly shadowStroke?: BoxStrokeStyle;
+    /** How far the lines reach. Defaults to `"media"`. */
+    readonly extent?: AnnotationGuideExtent;
+    /**
+     * When the lines show. Defaults to while the editing engine has a
+     * creation tool. A predicate is read each time the overlay draws: on
+     * pointer moves, hover, selection and gesture changes, viewport moves,
+     * and presentation updates.
+     */
+    readonly visible?: boolean | ((context: AnnotationGuideContext) => boolean);
   };
   readonly externalPreview?: {
     readonly hoverFill?: BoxFillStyle;

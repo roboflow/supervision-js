@@ -299,6 +299,8 @@ export {
   type AnnotationEditingEngineOptions,
   type AnnotationEditingPreviewStyleContext,
   type AnnotationEditingState,
+  type AnnotationGuideContext,
+  type AnnotationGuideExtent,
   type AnnotationHandleDefinition,
   type AnnotationHandleOptions,
   type AnnotationModifierKeys,
@@ -483,6 +485,7 @@ export {
 } from "#types/interaction-style";
 export type {
   LabelBackgroundStyle,
+  LabelBoundary,
   LabelDrawInstruction,
   LabelOffsetStyle,
   LabelStyle,

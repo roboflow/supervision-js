@@ -37,6 +37,33 @@ Labels need a resolvable detection rectangle for placement, but the box layer
 does not need to be visible. Use placement and offset options to move text
 without changing the geometry.
 
+## Keep labels on screen
+
+By default a label is drawn where its placement puts it, and the edge of the
+media can cut it off. Set `keepWithin` on `BaseLabelStyle`, or on a custom
+style's draw instruction, to keep the whole label visible:
+
+```ts
+annotationRenderers.label({
+  style: new BaseLabelStyle({ keepWithin: "viewport" }),
+});
+```
+
+Where the requested placement would cross an edge, the label flips to the other
+side of its rectangle on that axis: from above to below (or back), and from
+left-aligned to right-aligned. A label for a point, such as a keypoint name,
+flips to the left of the point at the right edge and below it at the top edge.
+Where neither side fits, the label shifts inside, keeping its top-left corner
+visible when it is larger than the area. `Center` labels only shift. The flip
+applies before a `layout` callback, which receives the kept position.
+
+`"media"` keeps the label on the part of the media the viewport shows, so it
+follows pans and zooms. `"viewport"` keeps it inside the whole renderer
+viewport and lets it draw over the margin around the media; the canvas grows to
+cover a label there. `keepWithin` is opt-in: without it, placement is unchanged.
+Labels from an interaction style, such as a hovered keypoint's name, take the
+same option on their instruction.
+
 Labels round all four corners unless an edge touches a displayed detection box.
 The corners along that attachment stay square: a label above a box has square
 bottom corners, and a label below it has square top corners. Offsets that detach

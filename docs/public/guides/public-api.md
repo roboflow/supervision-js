@@ -395,6 +395,36 @@ vertices from `editingPreview.draftVertexFill` and `draftVertexStroke`, and the
 segments to and from the pointer from `draftCursorStroke` and
 `draftClosingStroke`; each defaults to a variant of `editingPreview.stroke`.
 
+`AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
+By default it spans the media while the engine has a creation tool. Set
+`guide.extent: "viewport"` to span the whole renderer viewport instead, the
+margin around the media included; the renderer then follows the pointer over
+that margin too and keeps a host-sized canvas whose crop opens while the guides
+show. Set `guide.visible` to a boolean or to a predicate that receives an
+`AnnotationGuideContext`: the pointer in media pixels, whether it is over the
+media, whether a creation tool is set, the gesture in progress (`DragSelecting`
+for a marquee), and the hovered pick. The predicate is read each time the
+overlay draws: on pointer moves, hover, selection and gesture changes, viewport
+moves, and `setPresentation()`. Both fields are optional, and omitting them
+keeps the media-only default.
+
+```ts
+import { AnnotationGestureStateKind } from "supervision/editing";
+
+session.setPresentation({
+  annotationOverlayStyle: {
+    guide: {
+      extent: "viewport",
+      // Follow the pointer in Select mode too, but not over an annotation
+      // there, and never during a drag.
+      visible: ({ creationTool, gestureKind, hoveredPick }) =>
+        gestureKind === AnnotationGestureStateKind.Idle &&
+        (creationTool || hoveredPick === null),
+    },
+  },
+});
+```
+
 With an editing engine, retained boxes, polygons, polylines, keypoints, and
 shape decorations share detection order: higher `Detection.zIndex` is in front;
 missing values use the detection's frame index, and equal values follow frame

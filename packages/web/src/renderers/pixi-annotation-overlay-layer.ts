@@ -9,12 +9,15 @@ import {
   resolveStyleValue,
   type AnnotationEditingEngine,
   type AnnotationEditingPreviewStyleContext,
+  type AnnotationGuideContext,
+  type AnnotationGuideExtent,
   type AnnotationOverlayStyle,
   type AnnotationStyleContext,
   type AnnotationVisibility,
   type BoxFillStyle,
   type BoxStrokeStyle,
   type DetectionFrame,
+  type DetectionPickResult,
   type DetectionStyleValue,
   type Detection,
   type KeypointStyle,
@@ -47,9 +50,13 @@ export interface PixiAnnotationOverlayLayer {
   setKeypointStyle(style: KeypointStyle | null | undefined): void;
   setShapeStyle(style: ShapeStyle | null | undefined): void;
   getRenderedEditingBox(): PixiRenderedEditingBox | undefined;
+  getGuideExtent(): AnnotationGuideExtent;
+  /** Media-space bounds of the guides last drawn across the viewport. */
+  getViewportGuideBounds(): PixiAnnotationHandleBounds | undefined;
   draw(context: {
     frame: DetectionFrame | undefined;
     selectedDetectionIds: readonly (string | number)[];
+    /** Pointer over the interaction hit area, in media pixels. */
     pointer: Point | null;
     marquee: { x: number; y: number; width: number; height: number } | null;
     viewportScale: number;
@@ -58,6 +65,11 @@ export interface PixiAnnotationOverlayLayer {
     visibility?: AnnotationVisibility;
     previewOverlay?: PreviewOverlayData | null;
     now: number;
+    hoveredPick?: DetectionPickResult | null;
+    /** Pointer anywhere over the viewport, margin included, in media pixels. */
+    viewportPointer?: Point | null;
+    /** The whole viewport in media pixels. */
+    viewportBounds?: PixiAnnotationHandleBounds;
   }): PixiAnnotationHandleBounds | undefined;
 }
 
@@ -74,6 +86,7 @@ export function createPixiAnnotationOverlayLayer(
 ): PixiAnnotationOverlayLayer {
   let graphics: PixiGraphics | undefined;
   let renderedEditingBox: PixiRenderedEditingBox | undefined;
+  let viewportGuideBounds: PixiAnnotationHandleBounds | undefined;
   let style = resolveAnnotationOverlayStyle(initialStyle);
   let keypointStyle =
     initialKeypointStyle === undefined
@@ -97,8 +110,15 @@ export function createPixiAnnotationOverlayLayer(
     getRenderedEditingBox() {
       return renderedEditingBox;
     },
+    getGuideExtent() {
+      return style.guide.extent ?? "media";
+    },
+    getViewportGuideBounds() {
+      return viewportGuideBounds;
+    },
     draw(context) {
       renderedEditingBox = undefined;
+      viewportGuideBounds = undefined;
       if (!graphics) return;
       graphics.clear();
       drawExternalPreview(
@@ -122,7 +142,7 @@ export function createPixiAnnotationOverlayLayer(
         editingEngine,
       );
       drawMarquee(graphics, context.marquee, style);
-      drawGuides(graphics, editingEngine, context, style);
+      viewportGuideBounds = drawGuides(graphics, editingEngine, context, style);
       drawLoading(graphics, context, style);
       return handleBounds;
     },
@@ -578,19 +598,46 @@ function drawMarquee(
   graphics.fill(style.marquee.fill);
 }
 
+/**
+ * Crosshair through the pointer. Media guides follow the pointer over the
+ * interaction hit area and span the media; viewport guides follow it anywhere
+ * over the viewport and span all of it, and their bounds are returned so the
+ * scene can extend its surface over the margin.
+ */
 function drawGuides(
   graphics: PixiGraphics,
   engine: AnnotationEditingEngine | undefined,
   context: Parameters<PixiAnnotationOverlayLayer["draw"]>[0],
   style: ResolvedAnnotationOverlayStyle,
-) {
-  if (!engine?.hasCreationTool() || !context.pointer || !context.frame) return;
+): PixiAnnotationHandleBounds | undefined {
+  const spansViewport = style.guide.extent === "viewport";
+  const pointer = spansViewport ? context.viewportPointer : context.pointer;
+  const bounds = spansViewport
+    ? context.viewportBounds
+    : {
+        left: 0,
+        top: 0,
+        right: context.mediaWidth,
+        bottom: context.mediaHeight,
+      };
+  if (!pointer || !bounds) return;
+  const { visible } = style.guide;
+  if (visible === undefined) {
+    // The original default: media guides for a creation tool over a frame.
+    if (!engine?.hasCreationTool() || !context.frame) return;
+  } else if (
+    typeof visible === "function"
+      ? !visible(resolveGuideContext(pointer, engine, context))
+      : !visible
+  ) {
+    return;
+  }
   for (const stroke of [style.guide.shadowStroke, style.guide.stroke]) {
     drawPixiPath(
       graphics,
       [
-        { x: 0, y: context.pointer.y },
-        { x: context.mediaWidth, y: context.pointer.y },
+        { x: bounds.left, y: pointer.y },
+        { x: bounds.right, y: pointer.y },
       ],
       false,
       stroke,
@@ -599,14 +646,37 @@ function drawGuides(
     drawPixiPath(
       graphics,
       [
-        { x: context.pointer.x, y: 0 },
-        { x: context.pointer.x, y: context.mediaHeight },
+        { x: pointer.x, y: bounds.top },
+        { x: pointer.x, y: bounds.bottom },
       ],
       false,
       stroke,
       context.viewportScale,
     );
   }
+  return spansViewport ? bounds : undefined;
+}
+
+function resolveGuideContext(
+  point: Point,
+  engine: AnnotationEditingEngine | undefined,
+  context: Parameters<PixiAnnotationOverlayLayer["draw"]>[0],
+): AnnotationGuideContext {
+  const engineKind = engine?.getState().kind ?? AnnotationGestureStateKind.Idle;
+  return {
+    creationTool: engine?.hasCreationTool() ?? false,
+    gestureKind:
+      engineKind === AnnotationGestureStateKind.Idle && context.marquee
+        ? AnnotationGestureStateKind.DragSelecting
+        : engineKind,
+    hoveredPick: context.hoveredPick ?? null,
+    overMedia:
+      point.x >= 0 &&
+      point.y >= 0 &&
+      point.x <= context.mediaWidth &&
+      point.y <= context.mediaHeight,
+    point: { x: point.x, y: point.y },
+  };
 }
 
 function drawExternalPreview(
@@ -740,6 +810,8 @@ interface ResolvedAnnotationOverlayStyle {
   readonly guide: {
     readonly stroke: BoxStrokeStyle;
     readonly shadowStroke: BoxStrokeStyle;
+    readonly extent?: AnnotationGuideExtent;
+    readonly visible?: NonNullable<AnnotationOverlayStyle["guide"]>["visible"];
   };
   readonly externalPreview: {
     readonly hoverFill: BoxFillStyle;
