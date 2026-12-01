@@ -59,8 +59,10 @@ applies before a `layout` callback, which receives the kept position.
 
 `"media"` keeps the label on the part of the media the viewport shows, so it
 follows pans and zooms. `"viewport"` keeps it inside the whole renderer
-viewport and lets it draw over the margin around the media; the canvas grows to
-cover a label there. `keepWithin` is opt-in: without it, placement is unchanged.
+viewport and lets it draw over the margin around the media. The canvas grows to
+cover a label there and then stays host-sized, moving only its crop, so a hover
+label crossing in and out of the margin never reallocates it. `keepWithin` is
+opt-in: without it, placement is unchanged.
 Labels from an interaction style, such as a hovered keypoint's name, take the
 same option on their instruction.
 

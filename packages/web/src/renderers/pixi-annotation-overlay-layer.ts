@@ -51,6 +51,13 @@ export interface PixiAnnotationOverlayLayer {
   setShapeStyle(style: ShapeStyle | null | undefined): void;
   getRenderedEditingBox(): PixiRenderedEditingBox | undefined;
   getGuideExtent(): AnnotationGuideExtent;
+  /**
+   * Whether guides may move on any pointer move: they span the viewport, or
+   * `visible` shows them without a creation tool.
+   */
+  guidesFollowPointer(): boolean;
+  /** Where the guides last drawn cross, in media pixels. */
+  getDrawnGuidePoint(): Point | undefined;
   /** Media-space bounds of the guides last drawn across the viewport. */
   getViewportGuideBounds(): PixiAnnotationHandleBounds | undefined;
   draw(context: {
@@ -87,6 +94,7 @@ export function createPixiAnnotationOverlayLayer(
   let graphics: PixiGraphics | undefined;
   let renderedEditingBox: PixiRenderedEditingBox | undefined;
   let viewportGuideBounds: PixiAnnotationHandleBounds | undefined;
+  let drawnGuidePoint: Point | undefined;
   let style = resolveAnnotationOverlayStyle(initialStyle);
   let keypointStyle =
     initialKeypointStyle === undefined
@@ -113,12 +121,24 @@ export function createPixiAnnotationOverlayLayer(
     getGuideExtent() {
       return style.guide.extent ?? "media";
     },
+    guidesFollowPointer() {
+      const { extent, visible } = style.guide;
+      return (
+        extent === "viewport" ||
+        visible === true ||
+        typeof visible === "function"
+      );
+    },
+    getDrawnGuidePoint() {
+      return drawnGuidePoint;
+    },
     getViewportGuideBounds() {
       return viewportGuideBounds;
     },
     draw(context) {
       renderedEditingBox = undefined;
       viewportGuideBounds = undefined;
+      drawnGuidePoint = undefined;
       if (!graphics) return;
       graphics.clear();
       drawExternalPreview(
@@ -142,7 +162,9 @@ export function createPixiAnnotationOverlayLayer(
         editingEngine,
       );
       drawMarquee(graphics, context.marquee, style);
-      viewportGuideBounds = drawGuides(graphics, editingEngine, context, style);
+      const guides = drawGuides(graphics, editingEngine, context, style);
+      drawnGuidePoint = guides?.point;
+      viewportGuideBounds = guides?.viewportBounds;
       drawLoading(graphics, context, style);
       return handleBounds;
     },
@@ -602,14 +624,20 @@ function drawMarquee(
  * Crosshair through the pointer. Media guides follow the pointer over the
  * interaction hit area and span the media; viewport guides follow it anywhere
  * over the viewport and span all of it, and their bounds are returned so the
- * scene can extend its surface over the margin.
+ * scene can extend its surface over the margin. Returns nothing when no guides
+ * are drawn.
  */
 function drawGuides(
   graphics: PixiGraphics,
   engine: AnnotationEditingEngine | undefined,
   context: Parameters<PixiAnnotationOverlayLayer["draw"]>[0],
   style: ResolvedAnnotationOverlayStyle,
-): PixiAnnotationHandleBounds | undefined {
+):
+  | {
+      readonly point: Point;
+      readonly viewportBounds: PixiAnnotationHandleBounds | undefined;
+    }
+  | undefined {
   const spansViewport = style.guide.extent === "viewport";
   const pointer = spansViewport ? context.viewportPointer : context.pointer;
   const bounds = spansViewport
@@ -654,7 +682,10 @@ function drawGuides(
       context.viewportScale,
     );
   }
-  return spansViewport ? bounds : undefined;
+  return {
+    point: { x: pointer.x, y: pointer.y },
+    viewportBounds: spansViewport ? bounds : undefined,
+  };
 }
 
 function resolveGuideContext(

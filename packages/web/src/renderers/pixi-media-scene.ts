@@ -754,6 +754,8 @@ export async function createPixiMediaScene(
   let viewportPointer: Point | null = null;
   let drawnViewportPointer: Point | null = null;
   let tracksViewportPointer = false;
+  /** A label kept within the viewport has been drawn in this scene. */
+  let keepsViewportLabels = false;
   function syncFocusOutline() {
     if (!focusOutline) return;
     const visible = Boolean(
@@ -1130,11 +1132,12 @@ export async function createPixiMediaScene(
         Math.round(next.height * presentationResolution) /
         presentationResolution,
     };
-    // Viewport guides come and go with hover, so their surface stays
-    // host-sized and only the crop follows them.
+    // Viewport guides and labels kept within the viewport come and go with
+    // hover, so their surface stays host-sized and only the crop follows them.
     const stableEditingSurface = Boolean(
       ((options.editingEngine && overlayBounds) ||
-        annotationOverlayLayer.getGuideExtent() === "viewport") &&
+        annotationOverlayLayer.getGuideExtent() === "viewport" ||
+        keepsViewportLabels) &&
       backdrop.style.overflow === "clip",
     );
     // Retain the cropped canvas origin so fractional DPR keeps its raster phase.
@@ -1301,6 +1304,7 @@ export async function createPixiMediaScene(
       labelLayer?.getViewportLabelBounds(),
       interactionPresentationLayer?.getViewportLabelBounds(),
     ]) {
+      if (label) keepsViewportLabels = true;
       // A label inside the media needs nothing past the picture.
       if (
         label &&
@@ -1354,8 +1358,7 @@ export async function createPixiMediaScene(
    * draw that move triggers already sees where it is.
    */
   function trackViewportPointer(event: PointerEvent) {
-    const target = event.target as Node | null;
-    if (!target || !backdrop.contains?.(target)) {
+    if (!isBackdropEvent(event)) {
       viewportPointer = null;
       return;
     }
@@ -1364,6 +1367,18 @@ export async function createPixiMediaScene(
     const y = event.clientY - rect.top;
     viewportPointer =
       x >= 0 && y >= 0 && x <= rect.width && y <= rect.height ? { x, y } : null;
+  }
+
+  /**
+   * A window listener sees a shadow host as the target of a move inside its
+   * shadow root, so the composed path is what says the move crossed the
+   * scene. Pixi reads its own events the same way.
+   */
+  function isBackdropEvent(event: PointerEvent) {
+    const path = event.composedPath?.();
+    if (path?.length) return path.includes(backdrop);
+    const target = event.target as Node | null;
+    return Boolean(target && backdrop.contains?.(target));
   }
 
   /**
@@ -1386,9 +1401,13 @@ export async function createPixiMediaScene(
     drawViewportPointer();
   }
 
-  /** Follow the pointer over the margin only while guides span the viewport. */
+  /**
+   * Follow every pointer move only while guides may move with it: they span
+   * the viewport, or `visible` shows them where Pixi would not redraw the
+   * overlay for a move.
+   */
   function syncViewportPointerTracking() {
-    const tracks = annotationOverlayLayer.getGuideExtent() === "viewport";
+    const tracks = annotationOverlayLayer.guidesFollowPointer();
     if (tracks === tracksViewportPointer) return;
     tracksViewportPointer = tracks;
     if (tracks) {
@@ -2018,8 +2037,13 @@ export async function createPixiMediaScene(
         app.renderer.background.color = presentation.backgroundColor;
         applyBackdropColor(backdrop, presentation.backgroundColor);
       }
+      const guideExtent = annotationOverlayLayer.getGuideExtent();
       annotationOverlayLayer.setStyle(presentation.annotationOverlayStyle);
       syncViewportPointerTracking();
+      // Viewport guides keep the surface host-sized; give it back at once.
+      if (annotationOverlayLayer.getGuideExtent() !== guideExtent) {
+        applyViewportTransform();
+      }
       if (presentation.visibility !== undefined) {
         const maskVisibilityChanged = !canReuseMaskVisibilityArtifacts(
           currentVisibility,
@@ -3331,6 +3355,7 @@ export async function createPixiMediaScene(
   function describeSceneRender(): SceneRenderSignature {
     const interactionState = interactionLayer?.getState();
     const transform = viewport.getTransform();
+    const drawnGuidePoint = annotationOverlayLayer.getDrawnGuidePoint();
 
     return [
       presentedFrameSerial,
@@ -3364,8 +3389,9 @@ export async function createPixiMediaScene(
       interactionState?.selectedPicks,
       interactionState?.marqueeRect,
       options.editingEngine?.getState(),
-      options.editingEngine ? interactionState?.pointerPoint : null,
-      drawnViewportPointer,
+      // Only the guides draw the pointer, and only while they show.
+      drawnGuidePoint?.x,
+      drawnGuidePoint?.y,
       // The canvas moves inside the container to cover what an overlay drew
       // past the media; its contents shift with it.
       presentationBox.left,

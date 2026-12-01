@@ -405,8 +405,11 @@ show. Set `guide.visible` to a boolean or to a predicate that receives an
 media, whether a creation tool is set, the gesture in progress (`DragSelecting`
 for a marquee), and the hovered pick. The predicate is read each time the
 overlay draws: on pointer moves, hover, selection and gesture changes, viewport
-moves, and `setPresentation()`. Both fields are optional, and omitting them
-keeps the media-only default.
+moves, and `setPresentation()`. With `visible` set, the guides follow every
+pointer move whatever the extent; media guides still follow the pointer only
+over the media, through the renderer's interaction layer. Pointer tracking also
+works inside a shadow root. Both fields are optional, and omitting them keeps
+the media-only default.
 
 ```ts
 import { AnnotationGestureStateKind } from "supervision/editing";

@@ -9,6 +9,7 @@ import {
   type AnnotationGuideContext,
   type LabelBoundary,
   type LabelStyle,
+  type Point,
   type PreviewOverlayData,
 } from "supervision-js-core";
 
@@ -340,16 +341,21 @@ describe("viewport overlays on a still image", () => {
 
   /** Gives the scene's backdrop the DOM it reads the pointer through. */
   function installBackdropDom() {
-    const listeners = new Map<string, (event: unknown) => void>();
+    const dom = {
+      backdrop: undefined as object | undefined,
+      listeners: new Map<string, (event: unknown) => void>(),
+    };
     const createElement = domMock.createElement.getMockImplementation()!;
     domMock.createElement.mockImplementation((tag: string) => {
       const element = createElement(tag);
       if (tag !== "div") return element;
       return Object.assign(element, {
-        addEventListener: vi.fn((name: string, listener: () => void) =>
-          listeners.set(name, listener),
-        ),
-        contains: () => true,
+        addEventListener: vi.fn((name: string, listener: () => void) => {
+          dom.backdrop = element;
+          dom.listeners.set(name, listener);
+        }),
+        contains: (node: unknown) =>
+          node === element || node === pixiMock.canvasInstances[0],
         getBoundingClientRect: () => ({
           height: 480,
           left: 0,
@@ -359,7 +365,23 @@ describe("viewport overlays on a still image", () => {
         removeEventListener: vi.fn(),
       });
     });
-    return listeners;
+    return dom;
+  }
+
+  function windowPointerTracker() {
+    const trackPointer = domMock.windowAddEventListener.mock.calls.find(
+      ([name, , capture]) => name === "pointermove" && capture === true,
+    )?.[1] as (event: unknown) => void;
+    expect(trackPointer).toBeTypeOf("function");
+    return trackPointer;
+  }
+
+  function sendPixiPointer(type: "pointermove" | "pointerout", point: Point) {
+    const handler = pixiMock.containerInstances
+      .flatMap((container) => container.on.mock.calls)
+      .find(([name]) => name === type)?.[1];
+    expect(handler).toBeTypeOf("function");
+    handler({ button: 0, getLocalPosition: () => point, pointerId: 1 });
   }
 
   /** Lines the overlay drew with the guide stroke since the last clear. */
@@ -384,9 +406,11 @@ describe("viewport overlays on a still image", () => {
   }
 
   it("draws guides across the margin around the media and keeps the canvas allocated", async () => {
-    const backdropListeners = installBackdropDom();
+    const dom = installBackdropDom();
+    let guidesAllowed = true;
     const visible = vi.fn(
       (context: AnnotationGuideContext) =>
+        guidesAllowed &&
         context.gestureKind === AnnotationGestureStateKind.Idle,
     );
     const renderer = await createStillRenderer({
@@ -402,14 +426,20 @@ describe("viewport overlays on a still image", () => {
       editingEngine: createAnnotationEditingEngine(),
     });
     const canvas = pixiMock.canvasInstances[0]!;
-    const trackPointer = domMock.windowAddEventListener.mock.calls.find(
-      ([name, , capture]) => name === "pointermove" && capture === true,
-    )?.[1] as (event: unknown) => void;
-    expect(trackPointer).toBeTypeOf("function");
-    const move = (clientX: number, clientY: number) => {
-      const event = { clientX, clientY, target: canvas };
+    const trackPointer = windowPointerTracker();
+    // The editor mounts the scene in a shadow root: a window listener sees
+    // the shadow host as the target, and only the composed path names the
+    // backdrop.
+    const shadowHost = {};
+    const move = (clientX: number, clientY: number, path?: unknown[]) => {
+      const event = {
+        clientX,
+        clientY,
+        composedPath: () => path ?? [canvas, dom.backdrop, shadowHost],
+        target: shadowHost,
+      };
       trackPointer(event);
-      backdropListeners.get("pointermove")!(event);
+      dom.listeners.get("pointermove")!(event);
     };
 
     // The surface is host-sized from the start; only its crop follows guides.
@@ -452,30 +482,112 @@ describe("viewport overlays on a still image", () => {
       [200, -140, 200, 820],
     ]);
 
+    // Over host UI on top of the scene, the guides go.
     clearGuideLines();
-    backdropListeners.get("pointerleave")!({});
+    move(100, 20, [{}, shadowHost]);
     expect(guideLines()).toEqual([]);
     expect(canvas.style).toMatchObject({
       clipPath: "inset(0px 0px 120px 0px)",
       top: "70px",
     });
+
+    // Moves the predicate hides the guides for render nothing.
+    guidesAllowed = false;
+    const hiddenRenders = renderer.getRenderCount();
+    move(150, 30);
+    move(160, 40);
+    expect(guideLines()).toEqual([]);
+    expect(renderer.getRenderCount()).toBe(hiddenRenders);
+    guidesAllowed = true;
+
+    move(100, 20);
+    expect(guideLines()).not.toEqual([]);
+    clearGuideLines();
+    dom.listeners.get("pointerleave")!({});
+    expect(guideLines()).toEqual([]);
     expect(pixiMock.rendererResize).not.toHaveBeenCalled();
 
-    renderer.destroy();
+    // Back to media guides, the canvas returns to the picture at once.
+    renderer.setPresentation({
+      annotationOverlayStyle: {
+        guide: { shadowStroke: guideStroke, stroke: guideStroke },
+      },
+    });
     expect(domMock.windowRemoveEventListener).toHaveBeenCalledWith(
       "pointermove",
       trackPointer,
       true,
     );
+    expect(pixiMock.rendererResize).toHaveBeenLastCalledWith(640, 360, 1);
+    expect(canvas.style).toMatchObject({ clipPath: "", top: "70px" });
+
+    renderer.destroy();
   });
 
-  it.each<[LabelBoundary | undefined, string, number]>([
-    [undefined, "60px", 360],
-    ["media", "60px", 360],
-    ["viewport", "52px", 368],
+  it("moves media guides a predicate shows on every pointer move", async () => {
+    const dom = installBackdropDom();
+    const renderer = await createStillRenderer({
+      annotationOverlayStyle: {
+        guide: {
+          shadowStroke: guideStroke,
+          stroke: guideStroke,
+          visible: true,
+        },
+      },
+      container: createContainer(),
+      // Select mode: no creation tool, so Pixi redraws only on hover changes.
+      editingEngine: createAnnotationEditingEngine(),
+    });
+    const canvas = pixiMock.canvasInstances[0]!;
+    const trackPointer = windowPointerTracker();
+    // Without a composed path, the target says the move crossed the scene.
+    const move = (clientX: number, clientY: number) => {
+      const event = { clientX, clientY, target: canvas };
+      trackPointer(event);
+      const point = { x: clientX * 2, y: (clientY - 60) * 2 };
+      if (point.y >= 0 && point.y <= 720) sendPixiPointer("pointermove", point);
+      else sendPixiPointer("pointerout", point);
+      dom.listeners.get("pointermove")!(event);
+    };
+    clearGuideLines();
+    const renders = renderer.getRenderCount() ?? 0;
+
+    move(100, 100);
+    expect(guideLines().slice(0, 2)).toEqual([
+      [0, 80, 1280, 80],
+      [200, 0, 200, 720],
+    ]);
+    clearGuideLines();
+    move(300, 200);
+    expect(guideLines().slice(0, 2)).toEqual([
+      [0, 280, 1280, 280],
+      [600, 0, 600, 720],
+    ]);
+    expect(renderer.getRenderCount()).toBe(renders + 2);
+
+    // Into the margin: media guides follow the media's hit area only.
+    clearGuideLines();
+    move(100, 20);
+    expect(guideLines()).toEqual([]);
+    expect(renderer.getRenderCount()).toBe(renders + 3);
+
+    renderer.destroy();
+  });
+
+  it.each<[LabelBoundary | undefined, number, number, string]>([
+    [undefined, 0, 60, ""],
+    ["media", 20, 60, ""],
+    ["viewport", -16, 52, "inset(0px 0px 112px 0px)"],
   ])(
     "lets a label kept within %s draw over the margin it needs",
-    async (keepWithin, top, height) => {
+    async (keepWithin, labelY, top, clipPath) => {
+      let shown = true;
+      const labelStyle = (): LabelStyle => ({
+        resolve: (detection) =>
+          shown
+            ? { keepWithin, rect: detection.rect!, text: "player" }
+            : undefined,
+      });
       const renderer = await createStillRenderer({
         container: createContainer(),
         detectionFrames: [
@@ -487,13 +599,7 @@ describe("viewport overlays on a still image", () => {
             mediaTime: 0,
           },
         ],
-        labelStyle: {
-          resolve: (detection) => ({
-            keepWithin,
-            rect: detection.rect!,
-            text: "player",
-          }),
-        } satisfies LabelStyle,
+        labelStyle: labelStyle(),
       });
       await renderer.refresh();
       const canvas = pixiMock.canvasInstances[0]!;
@@ -503,11 +609,23 @@ describe("viewport overlays on a still image", () => {
 
       // Requested above the box; the media keeps it below, the viewport
       // keeps it above, over the margin.
-      expect(label.y).toBe(
-        keepWithin === "media" ? 20 : keepWithin === "viewport" ? -16 : 0,
+      expect(label.y).toBe(labelY);
+      expect(canvas.style).toMatchObject({ clipPath, top: `${top}px` });
+      expect(pixiMock.rendererResize).toHaveBeenLastCalledWith(
+        640,
+        keepWithin === "viewport" ? 480 : 360,
+        1,
       );
-      expect(canvas.style.top).toBe(top);
-      expect(pixiMock.rendererResize).toHaveBeenLastCalledWith(640, height, 1);
+
+      // A label that comes and goes over the margin, as a hover label does,
+      // moves only the crop of a host-sized surface.
+      pixiMock.rendererResize.mockClear();
+      for (const next of [false, true]) {
+        shown = next;
+        renderer.setPresentation({ labelStyle: labelStyle() });
+        expect(canvas.style.top).toBe(next ? `${top}px` : "60px");
+      }
+      expect(pixiMock.rendererResize).not.toHaveBeenCalled();
 
       renderer.destroy();
     },
