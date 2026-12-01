@@ -199,8 +199,15 @@ export function createPixiLabelLayer({
     };
   };
 
+  /** The creation preview's boundary, while it shows and keeps within one. */
+  const previewBoundary = () =>
+    previewEntry?.label.visible
+      ? previewEntry.instruction?.keepWithin
+      : undefined;
+
   const describeBoundaries = (boundaries: PixiLabelBoundaryResolver) =>
-    [...frameBoundaries]
+    [...new Set([...frameBoundaries, previewBoundary()])]
+      .filter((boundary) => boundary !== undefined)
       .map((boundary) => {
         const rect = boundaries(boundary);
         return rect
@@ -251,15 +258,18 @@ export function createPixiLabelLayer({
       entry.translationY,
       instruction.keepWithin ? boundaries?.(instruction.keepWithin) : undefined,
     );
+    // A box coming into view can be kept at the very place it was requested,
+    // and still has to count toward what the canvas covers.
+    const keptChanged = anchor.kept !== entry.kept;
+    entry.kept = anchor.kept;
     if (
       anchor.x === bounds.x &&
       anchor.y === bounds.y &&
       anchor.placement === entry.placement
     )
-      return false;
+      return keptChanged;
     const flipped = anchor.placement !== entry.placement;
     entry.placement = anchor.placement;
-    entry.kept = anchor.kept;
     const next = { ...bounds, x: anchor.x, y: anchor.y };
     entry.background.x = next.x;
     entry.background.y = next.y;
@@ -474,6 +484,20 @@ export function createPixiLabelLayer({
             moved = placeRetainedEntry(entryKey, entry, boundaries) || moved;
           }
         }
+        // A draft left on screen keeps its label inside through a pan too.
+        if (previewEntry?.instruction && previewBoundary()) {
+          previewBounds = drawInstruction(
+            previewEntry,
+            previewEntry.instruction,
+            resolvedViewportScale,
+            previewEntry.renderedBox,
+            0,
+            0,
+            true,
+            boundaries,
+          );
+          moved = true;
+        }
         if (moved) syncBackgroundCaptures();
         return;
       }
@@ -500,7 +524,7 @@ export function createPixiLabelLayer({
         matchingBoxFrame?.rects,
         boundaries,
       );
-      if (frameBoundaries.size > 0 && boundaries) {
+      if ((frameBoundaries.size > 0 || previewBoundary()) && boundaries) {
         drawnBoundaryKey = describeBoundaries(boundaries);
       }
       syncBackgroundCaptures();
@@ -535,6 +559,7 @@ export function createPixiLabelLayer({
         previewIndex = entries.length;
         previewEntry = createEntry();
       }
+      const boundaries = createBoundaryCache();
       previewBounds = drawInstruction(
         previewEntry,
         instruction,
@@ -543,8 +568,13 @@ export function createPixiLabelLayer({
         0,
         0,
         true,
-        createBoundaryCache(),
+        boundaries,
       );
+      // Watch the preview's boundary from here, unless the frame's labels
+      // already set what the next draw compares against.
+      if (drawnBoundaryKey === null && instruction.keepWithin && boundaries) {
+        drawnBoundaryKey = describeBoundaries(boundaries);
+      }
       syncBackgroundCaptures();
     },
 

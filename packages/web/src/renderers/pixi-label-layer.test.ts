@@ -792,6 +792,59 @@ describe("pixi label layer", () => {
       expect(background.x).toBe(51);
     });
 
+    it("reports a box's label once a pan brings the box into view at the same place", () => {
+      let boundary = { height: 100, width: 100, x: 0, y: 0 };
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        // Right of the view: placed as requested, at x = 127.
+        detectionTimeline: createTimeline([point(120, 50)]),
+        getBoundary: () => boundary,
+        labelStyle: { resolve: keptLabel(LabelPlacement.Top, "viewport") },
+      });
+      layer.createContainer();
+      layer.drawFrame(1);
+      expect(layer.getViewportLabelBounds()).toBeNull();
+
+      // In view now, and its requested place fits, so it does not move.
+      boundary = { height: 100, width: 100, x: 100, y: 0 };
+      layer.drawFrame(1);
+      expect(layer.getViewportLabelBounds()).toEqual({
+        height: 18,
+        width: 32,
+        x: 127,
+        y: 25,
+      });
+    });
+
+    it("keeps a creation preview's label inside through a pan", () => {
+      let boundary = { height: 100, width: 200, x: 0, y: 0 };
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        detectionTimeline: createTimeline([{ detections: [], mediaTime: 1 }]),
+        getBoundary: () => boundary,
+        labelStyle: { resolve: keptLabel(LabelPlacement.Top, "viewport") },
+      });
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+      layer.drawCreationPreview(
+        { id: "draft", rect: { height: 0, width: 0, x: 90, y: 50 } },
+        1,
+        1,
+      );
+      const [background] = container.children as [FakeGraphics];
+      expect(background.x).toBe(97);
+
+      // A pan leaves the draft near the right edge: its label flips left.
+      boundary = { height: 100, width: 120, x: 0, y: 0 };
+      layer.drawFrame(1);
+      expect(background.x).toBe(51);
+      expect(layer.getViewportLabelBounds()).toMatchObject({ x: 51 });
+    });
+
     it("keeps a fast-translated label inside", () => {
       const { layer } = place(point(50, 50), LabelPlacement.Top);
       const container = layer.createContainer() as FakeContainer;

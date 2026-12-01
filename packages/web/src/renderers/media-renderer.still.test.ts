@@ -753,6 +753,44 @@ describe("viewport overlays on a still image", () => {
     renderer.destroy();
   });
 
+  it("covers the margin for a kept label whose box pans into view unmoved", async () => {
+    const renderer = await createStillRenderer({
+      container: createContainer(),
+      detectionFrames: [
+        {
+          detections: [
+            // Its label, left-aligned at x = 1260, runs past the media's
+            // right edge (1280).
+            { id: "edge", rect: { height: 20, width: 20, x: 1270, y: 300 } },
+          ],
+          mediaTime: 0,
+        },
+      ],
+      labelStyle: {
+        resolve: (detection) => ({
+          keepWithin: "viewport",
+          rect: detection.rect!,
+          text: "player",
+        }),
+      } satisfies LabelStyle,
+    });
+    await renderer.refresh();
+    const canvas = pixiMock.canvasInstances[0]!;
+
+    // Out of view, then back with 100px of margin right of the picture,
+    // where the label fits exactly as requested.
+    renderer.panViewportBy(-700, 0);
+    renderer.panViewportBy(600, 0);
+    const label = pixiMock.textInstances.find(
+      (text) => text.text === "player",
+    )!;
+    expect(label.x).toBe(1260);
+    // The crop reaches the label's right edge: 1308 media, 554 on screen.
+    expect(canvas.style.clipPath).toBe("inset(0px 86px 120px 0px)");
+
+    renderer.destroy();
+  });
+
   it.each<[LabelBoundary | undefined, number, number, string]>([
     [undefined, 0, 60, ""],
     ["media", 20, 60, ""],
