@@ -451,6 +451,13 @@ the renderer retains its default selection and editing routing. Modifier keys
 are forwarded to editing engines independently of this callback. A handled
 press does not suppress the renderer's ordinary hover and cursor updates.
 
+A press on the primary selection's keypoint handle edits that keypoint even
+where another detection lies on top of it, but hover takes the detection on
+top. Set `interaction.hoverSelectedKeypoints: true` to hover that keypoint
+instead: `onHover` reports it, and the interaction style receives it as a
+hovered keypoint of the selected detection, so a keypoint name drawn on hover
+shows for a covered point too. Elsewhere hover is unchanged.
+
 Marquee selection includes intersecting detection bounds by default. Set
 `interaction.marqueeSelectionMode: "contained"` to select only detections whose
 entire bounds lie inside the rectangle, including bounds exactly on its edges.

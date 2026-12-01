@@ -2161,6 +2161,102 @@ describe("pixi interaction layer", () => {
     );
   });
 
+  describe("a selected skeleton's keypoint under another detection", () => {
+    // The second skeleton is drawn later, so with preferTopmost its box takes
+    // the pick over the first skeleton's points that it covers.
+    const coveredFrame: DetectionFrame = {
+      detections: [
+        {
+          className: "pitch",
+          id: "under",
+          keypoints: {
+            edges: [[0, 1]],
+            points: [
+              { x: 50, y: 50 },
+              { x: 150, y: 150 },
+            ],
+          },
+          rect: { height: 120, width: 120, x: 100, y: 100 },
+        },
+        {
+          className: "pitch",
+          id: "over",
+          keypoints: { edges: [], points: [{ x: 75, y: 75 }] },
+          rect: { height: 60, width: 60, x: 50, y: 50 },
+        },
+      ],
+      frameIndex: 0,
+      mediaTime: 0,
+    };
+
+    const hoverAt = (
+      x: number,
+      y: number,
+      interaction: Partial<MediaInteractionOptions>,
+      selected: string | null = "under",
+    ) => {
+      const onHover = vi.fn();
+      const layer = createPixiInteractionLayer({
+        Container: FakeContainer as never,
+        Rectangle: FakeRectangle as never,
+        canInteract: () => true,
+        detectionTimeline: createTimeline(coveredFrame),
+        editingEngine: createAnnotationEditingEngine({ onCommit: () => {} }),
+        interaction: {
+          mode: MediaInteractionMode.Always,
+          onHover,
+          preferTopmost: true,
+          ...interaction,
+        },
+      });
+      const display = layer.createDisplay({
+        height: 200,
+        width: 200,
+      }) as FakeContainer;
+      layer.drawFrame(0);
+      if (selected) layer.setSelectedDetection({ detectionId: selected });
+      display.emit("pointermove", createPointerEvent(display, x, y));
+      const hovered = onHover.mock.lastCall?.[0] ?? null;
+      const state = layer.getState().hoveredPick;
+      layer.destroy();
+      expect(state).toEqual(hovered);
+      return hovered;
+    };
+
+    it("hovers the detection on top by default", () => {
+      expect(hoverAt(50, 50, {})).toMatchObject({
+        detection: { id: "over" },
+        target: DetectionPickTarget.Box,
+      });
+    });
+
+    it("hovers the selected keypoint with hoverSelectedKeypoints", () => {
+      expect(hoverAt(51, 49, { hoverSelectedKeypoints: true })).toEqual({
+        detection: coveredFrame.detections[0],
+        detectionIndex: 0,
+        frame: coveredFrame,
+        geometryIndex: 0,
+        mediaTime: 0,
+        point: { x: 51, y: 49 },
+        target: DetectionPickTarget.Keypoint,
+      });
+    });
+
+    it("keeps the pick under the pointer off the selected keypoints", () => {
+      // 12 px from the point, past its 16 px handle square.
+      expect(hoverAt(62, 50, { hoverSelectedKeypoints: true })).toMatchObject({
+        detection: { id: "over" },
+        target: DetectionPickTarget.Box,
+      });
+    });
+
+    it("leaves an unselected skeleton's covered keypoints to the pick", () => {
+      expect(
+        hoverAt(50, 50, { hoverSelectedKeypoints: true }, null),
+      ).toMatchObject({ detection: { id: "over" } });
+    });
+  });
+
   it("keeps keypoint hover tolerance constant on screen when zoomed out", () => {
     const onHover = vi.fn();
     const keypointFrame: DetectionFrame = {

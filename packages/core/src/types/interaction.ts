@@ -120,6 +120,14 @@ export interface MediaInteractionOptions extends Omit<
   }) => "handled" | "continue";
   readonly onHover?: (pick: DetectionPickResult | null) => void;
   /**
+   * Hover the primary selection's keypoint whose handle is under the pointer,
+   * even where another detection lies on top of it, as a press there edits
+   * that keypoint. `onHover` then reports that keypoint, and interaction styles
+   * present it as hovered. Defaults to false: hover takes the pick under the
+   * pointer.
+   */
+  readonly hoverSelectedKeypoints?: boolean;
+  /**
    * Reports selection identity changes. A stable, frame-unique detection id
    * may keep rendering as selected across later frames without re-emitting
    * this callback. The pick is the immutable frame snapshot where the
