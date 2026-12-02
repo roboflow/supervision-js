@@ -32,7 +32,8 @@ export interface BaseLabelStyleOptions {
   readonly includeConfidence?: boolean;
   /**
    * Keep each label fully inside this area, flipping or shifting it where its
-   * placement would cross an edge. Omit to place labels as requested.
+   * placement would cross an edge. Omit to place labels as requested. A part
+   * of a label drawn over the margin around the media picks nothing.
    */
   readonly keepWithin?: LabelBoundary;
   /**

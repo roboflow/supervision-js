@@ -77,7 +77,9 @@ export interface LabelDrawInstruction {
    * `Center` only shifts. A label whose rectangle lies wholly outside the
    * area is placed as requested, out of view with it. Omit to place every
    * label as requested, where the edge of the media can cut it off. Applies
-   * before `layout`. The browser renderer honors it.
+   * before `layout`. The browser renderer honors it. Only the part of a label
+   * over the media takes hover and clicks: a part drawn over the margin
+   * around it picks nothing.
    */
   readonly keepWithin?: LabelBoundary;
   /**

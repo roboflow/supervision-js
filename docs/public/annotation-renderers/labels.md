@@ -62,8 +62,10 @@ view, stays beside its box out of view rather than piling up at the edge.
 `"media"` keeps the label on the part of the media the viewport shows, so it
 follows pans and zooms. `"viewport"` keeps it inside the whole renderer
 viewport and lets it draw over the margin around the media; a hover label
-crossing in and out of the margin does not resize the drawing surface. A pan
-moves only the kept labels, and a label being dragged stays on its dragged box.
+crossing in and out of the margin does not resize the drawing surface. Only the
+part of a label over the media takes hover and clicks; a part drawn over the
+margin picks nothing. A pan moves only the kept labels, and a label being
+dragged stays on its dragged box.
 `keepWithin` is opt-in: without it, placement is unchanged. It is honored by
 the browser renderer.
 Labels from an interaction style, such as a hovered keypoint's name, take the
