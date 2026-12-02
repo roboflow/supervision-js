@@ -409,7 +409,9 @@ export function createPixiInteractionLayer(options: {
     pointerPoint = getPoint(event);
     updateCursor(pointerPoint);
 
-    const hoverChanged = setHoveredPick(pickFromPointerEvent(event));
+    const hoverChanged = setHoveredPick(
+      selectedKeypointPickAt(pointerPoint) ?? pickFromPointerEvent(event),
+    );
     if (!hoverChanged && editingEngine?.hasCreationTool()) {
       notifyStateChange();
     }
@@ -1084,6 +1086,31 @@ export function createPixiInteractionLayer(options: {
   function selectedHandleAt(point: DetectionPickPoint | null) {
     if (!point || !selectedPick) return undefined;
     return pickAnnotationHandle(getHandles(selectedPick.detection), point);
+  }
+
+  /**
+   * With `hoverSelectedKeypoints`, the primary selection's keypoint whose
+   * handle a press at this point would take, as a hover pick. A press there
+   * edits that keypoint even where another detection lies on top of it.
+   */
+  function selectedKeypointPickAt(
+    point: DetectionPickPoint | null,
+  ): DetectionPickResult | null {
+    if (!options.interaction.hoverSelectedKeypoints || !selectedPick)
+      return null;
+    const handle = selectedHandleAt(point);
+    if (
+      !point ||
+      handle?.kind !== AnnotationHandleKind.Keypoint ||
+      handle.geometryIndex === undefined
+    )
+      return null;
+    return {
+      ...selectedPick,
+      geometryIndex: handle.geometryIndex,
+      point: { x: point.x, y: point.y },
+      target: DetectionPickTarget.Keypoint,
+    };
   }
 
   function updateCursor(point: DetectionPickPoint) {
