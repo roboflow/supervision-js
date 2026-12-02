@@ -722,6 +722,42 @@ describe("viewport overlays on a still image", () => {
     renderer.destroy();
   });
 
+  it("tells the predicate no handle is hovered without an editing engine", async () => {
+    const dom = installBackdropDom();
+    const visible = vi.fn(
+      ({ hoveredHandle, hoveredPick }: AnnotationGuideContext) =>
+        hoveredPick === null && hoveredHandle === null,
+    );
+    const renderer = await createStillRenderer({
+      annotationOverlayStyle: {
+        guide: {
+          extent: "viewport",
+          shadowStroke: guideStroke,
+          stroke: guideStroke,
+          visible,
+        },
+      },
+      container: createContainer(),
+      detectionFrames: [{ detections: [SUBJECT], mediaTime: 0 }],
+      // Selection without an engine: nothing draws handles, and no press
+      // grabs one.
+      interaction: {},
+    });
+    renderer.setSelectedDetection({ detectionId: SUBJECT.id! });
+
+    // Just outside the box's top-left corner, at media (74, 39): over no
+    // detection, where an engine's corner handle would be.
+    const corner = renderer.mediaToScreen({ x: 74, y: 39 });
+    clearGuideLines();
+    createMover(dom)(corner.x, corner.y);
+    expect(visible).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hoveredHandle: null, hoveredPick: null }),
+    );
+    expect(guideLines()).not.toEqual([]);
+
+    renderer.destroy();
+  });
+
   it("renders a hover that moves between parts of one detection", async () => {
     const pose: Detection = {
       ...SUBJECT,

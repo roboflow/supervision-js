@@ -261,7 +261,10 @@ export interface AnnotationGuideContext {
    * Selection handles are not picks: see `hoveredHandle`.
    */
   readonly hoveredPick: DetectionPickResult | null;
-  /** Kind of the selected annotation's handle under the pointer, or null. */
+  /**
+   * Kind of the primary selection's handle under the pointer, as a press would
+   * grab it, or null. Always null without an editing engine.
+   */
   readonly hoveredHandle: AnnotationHandleKind | null;
 }
 

@@ -403,8 +403,9 @@ Set `guide.visible` to `true`, or to a predicate that receives an
 `AnnotationGuideContext`, to show the guides in any mode, with or without an
 editing engine. The context carries the pointer in media pixels, whether it is
 over the media, whether a creation tool is set, the gesture in progress
-(`DragSelecting` for a marquee), the hovered pick, and the kind of the selected
-annotation's handle under the pointer (`hoveredHandle`). The renderer may call
+(`DragSelecting` for a marquee), the hovered pick, and the kind of the primary
+selection's handle under the pointer, as a press would grab it
+(`hoveredHandle`, always null without an editing engine). The renderer may call
 the predicate on any overlay draw, so derive the answer from the context.
 Enabled guides follow every pointer move and stay under a still pointer
 through pans and zooms; media guides show only while the pointer is over the

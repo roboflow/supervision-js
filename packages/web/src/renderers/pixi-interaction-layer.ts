@@ -109,7 +109,10 @@ export interface PixiInteractionLayer {
     selection: DetectionSelectionOptions | null,
   ): DetectionPickResult | null;
   getState(): PixiInteractionLayerState;
-  /** The primary selection's handle at a media point, as a press would hit it. */
+  /**
+   * The primary selection's handle at a media point, as a press would grab it.
+   * Undefined without an editing engine, since no press grabs a handle then.
+   */
   getSelectedHandleAt(
     point: DetectionPickPoint,
   ): AnnotationHandleDefinition | undefined;
@@ -282,7 +285,7 @@ export function createPixiInteractionLayer(options: {
     },
 
     getSelectedHandleAt(point) {
-      return selectedHandleAt(point);
+      return options.editingEngine ? selectedHandleAt(point) : undefined;
     },
 
     cycleSelection(direction = 1) {
