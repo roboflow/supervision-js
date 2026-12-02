@@ -366,6 +366,88 @@ describe("pixi interaction presentation layer", () => {
     );
   });
 
+  it("keeps a hovered keypoint's name inside the viewport it is given", () => {
+    const keypointFrame: DetectionFrame = {
+      detections: [
+        {
+          className: "person",
+          id: "person-1",
+          keypoints: { edges: [], points: [{ x: 115, y: 30 }] },
+          rect: { height: 40, width: 40, x: 100, y: 40 },
+        },
+      ],
+      mediaTime: 0.1,
+    };
+    const pick = {
+      detection: keypointFrame.detections[0]!,
+      detectionIndex: 0,
+      frame: keypointFrame,
+      geometryIndex: 0,
+      mediaTime: keypointFrame.mediaTime,
+      point: { x: 115, y: 30 },
+      target: DetectionPickTarget.Keypoint,
+    };
+    let viewport = { height: 80, width: 120, x: 0, y: 0 };
+    const layer = createPixiInteractionPresentationLayer({
+      Container,
+      Graphics,
+      Text: MeasuredText as never,
+      getLabelBoundary: () => viewport,
+      interactionStyle: {
+        resolve: (detection, context) =>
+          context.state === DetectionInteractionState.Hovered
+            ? {
+                labelStyle: {
+                  resolve: () => ({
+                    background: {
+                      alpha: 1,
+                      color: 0xff0000,
+                      paddingX: 6,
+                      paddingY: 4,
+                    },
+                    keepWithin: "viewport",
+                    offsetX: 7,
+                    offsetY: 7,
+                    placement: LabelPlacement.Top,
+                    rect: {
+                      ...detection.keypoints!.points[0]!,
+                      height: 0,
+                      width: 0,
+                    },
+                    text: "nose",
+                  }),
+                },
+              }
+            : undefined,
+      },
+    });
+    layer.createDisplay({ height: 80, width: 120 });
+    const labels = layer.getLabelDisplay()!;
+    layer.drawFrame({
+      frame: keypointFrame,
+      hoveredPick: pick,
+      mediaTime: keypointFrame.mediaTime,
+      selectedPick: null,
+    });
+    const text = labels.children[1] as MeasuredText;
+
+    // Up and to the left: to the right it would leave the viewport.
+    expect(text.position).toMatchObject({ x: 82, y: 9 });
+    expect(layer.getViewportLabelBounds()).toEqual({
+      height: 18,
+      width: 32,
+      x: 76,
+      y: 5,
+    });
+
+    // A viewport with margin to the right lets it sit right of the point.
+    viewport = { height: 160, width: 200, x: -40, y: -40 };
+    layer.relayoutLabels();
+    expect(text.position).toMatchObject({ x: 128, y: 9 });
+    expect(layer.getViewportLabelBounds()).toMatchObject({ x: 122 });
+    layer.destroy();
+  });
+
   it("preserves selected presentation for a selected box under the pointer", () => {
     const pick = {
       detection: frame.detections[0]!,

@@ -53,6 +53,8 @@ export type {
   AnnotationEditingState,
   AnnotationFrameMutation,
   AnnotationFrameMutationListener,
+  AnnotationGuideContext,
+  AnnotationGuideExtent,
   AnnotationHandleDefinition,
   AnnotationHandleOptions,
   AnnotationModifierKeys,

@@ -198,6 +198,15 @@ const labelStyle = new BaseLabelStyle({
 });
 ```
 
+Keep labels fully visible near the edges with `keepWithin`. A label that would
+leave the area flips to the other side of its box, or shifts inside when
+neither side fits. `"viewport"` also lets it draw over the margin around the
+media; see [Labels](../annotation-renderers/labels.md#keep-labels-on-screen).
+
+```ts
+const labelStyle = new BaseLabelStyle({ keepWithin: "media" });
+```
+
 ## Polygons, Polylines, And Keypoints
 
 Vector geometry uses the same static-or-resolver style model:

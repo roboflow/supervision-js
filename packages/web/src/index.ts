@@ -248,6 +248,7 @@ export type {
 export { FocusTargetMode } from "supervision-js-core";
 export type {
   LabelBackgroundStyle,
+  LabelBoundary,
   LabelDrawInstruction,
   LabelOffsetStyle,
   LabelStyle,
@@ -306,6 +307,8 @@ export type {
 } from "supervision-js-core";
 export type {
   AnnotationEditingPreviewStyleContext,
+  AnnotationGuideContext,
+  AnnotationGuideExtent,
   AnnotationOverlayStyle,
   AnnotationVisibility,
   MediaDisplayAdjustments,

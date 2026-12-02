@@ -395,6 +395,41 @@ vertices from `editingPreview.draftVertexFill` and `draftVertexStroke`, and the
 segments to and from the pointer from `draftCursorStroke` and
 `draftClosingStroke`; each defaults to a variant of `editingPreview.stroke`.
 
+`AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
+By default it spans the media while the engine has a creation tool. Set
+`guide.extent: "viewport"` to span the whole renderer viewport instead, the
+margin around the media included, following the pointer over that margin too.
+Set `guide.visible` to `true`, or to a predicate that receives an
+`AnnotationGuideContext`, to show the guides in any mode, with or without an
+editing engine. The context carries the pointer in media pixels, whether it is
+over the media, whether a creation tool is set, the gesture in progress
+(`DragSelecting` for a marquee), the hovered pick, and the kind of the primary
+selection's handle under the pointer, as a press would grab it
+(`hoveredHandle`, always null without an editing engine). The renderer may call
+the predicate on any overlay draw, so derive the answer from the context.
+Enabled guides follow every pointer move and stay under a still pointer
+through pans and zooms; media guides show only while the pointer is over the
+media. Moving the guides redraws nothing else, and hovering in and out does not
+resize the drawing surface. Tracking works inside an open shadow root. Both
+fields are optional, and omitting them keeps the media-only default.
+
+```ts
+import { AnnotationGestureStateKind } from "supervision/editing";
+
+session.setPresentation({
+  annotationOverlayStyle: {
+    guide: {
+      extent: "viewport",
+      // Follow the pointer in Select mode too, but not over an annotation or
+      // its handles there, and never during a drag.
+      visible: ({ creationTool, gestureKind, hoveredHandle, hoveredPick }) =>
+        gestureKind === AnnotationGestureStateKind.Idle &&
+        (creationTool || (hoveredPick === null && hoveredHandle === null)),
+    },
+  },
+});
+```
+
 With an editing engine, retained boxes, polygons, polylines, keypoints, and
 shape decorations share detection order: higher `Detection.zIndex` is in front;
 missing values use the detection's frame index, and equal values follow frame

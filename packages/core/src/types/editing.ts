@@ -234,6 +234,40 @@ export interface AnnotationEditingPreviewStyleContext {
   readonly viewportScale: number;
 }
 
+/**
+ * How far the pointer guides reach. `"media"` spans the whole media and shows
+ * only while the pointer is over it. `"viewport"` spans the whole renderer
+ * viewport, the margin around the media included, and follows the pointer
+ * over that margin too. (A label's `LabelBoundary` `"media"` is narrower: the
+ * part of the media the viewport shows.)
+ */
+export type AnnotationGuideExtent = "media" | "viewport";
+
+/** What the renderer knows when it decides whether to draw the pointer guides. */
+export interface AnnotationGuideContext {
+  /** Pointer in media pixels; outside the media bounds over the margin. */
+  readonly point: Point;
+  /** Whether the pointer is over the media rather than the margin around it. */
+  readonly overMedia: boolean;
+  /** Whether the editing engine has a creation tool set. */
+  readonly creationTool: boolean;
+  /**
+   * The gesture in progress: the editing engine's, or `DragSelecting` while a
+   * marquee is dragged. `Idle` when there is none or no editing engine.
+   */
+  readonly gestureKind: AnnotationGestureStateKind;
+  /**
+   * The detection under the pointer, or null over empty media and the margin.
+   * Selection handles are not picks: see `hoveredHandle`.
+   */
+  readonly hoveredPick: DetectionPickResult | null;
+  /**
+   * Kind of the primary selection's handle under the pointer, as a press would
+   * grab it, or null. Always null without an editing engine.
+   */
+  readonly hoveredHandle: AnnotationHandleKind | null;
+}
+
 /** Renderer-neutral presentation for editing affordances and previews. */
 export interface AnnotationOverlayStyle {
   readonly editingPreview?: {
@@ -313,9 +347,21 @@ export interface AnnotationOverlayStyle {
   readonly marquee?: {
     readonly fill?: BoxFillStyle;
   };
+  /** Dashed crosshair lines through the pointer. */
   readonly guide?: {
     readonly stroke?: BoxStrokeStyle;
     readonly shadowStroke?: BoxStrokeStyle;
+    /** How far the lines reach. Defaults to `"media"`. */
+    readonly extent?: AnnotationGuideExtent;
+    /**
+     * When the lines show. Defaults to while the editing engine has a
+     * creation tool and a detection frame is loaded. Set to `true` or a
+     * predicate to show them in any mode, with or without an editing engine;
+     * they then follow every pointer move and stay under a still pointer
+     * through pans and zooms. The renderer may call the predicate on any
+     * overlay draw, so derive the answer from the context it receives.
+     */
+    readonly visible?: boolean | ((context: AnnotationGuideContext) => boolean);
   };
   readonly externalPreview?: {
     readonly hoverFill?: BoxFillStyle;

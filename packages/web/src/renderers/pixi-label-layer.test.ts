@@ -14,7 +14,7 @@ import {
   type Detection,
 } from "supervision-js-core";
 import { DetectionPickTarget } from "supervision-js-core";
-import type { LabelStyle } from "supervision-js-core";
+import type { LabelBoundary, LabelStyle } from "supervision-js-core";
 
 const firstFrame: DetectionFrame = {
   detections: [
@@ -558,6 +558,300 @@ describe("pixi label layer", () => {
     expect(background.y).toBe(53);
     expect(label.x).toBe(19);
     expect(label.y).toBe(57);
+  });
+
+  describe("keepWithin", () => {
+    // Text measures 20x10, so with this padding a chip is 32x18.
+    const keptLabel =
+      (
+        placement: LabelPlacement,
+        keepWithin?: LabelBoundary,
+      ): LabelStyle["resolve"] =>
+      (detection) => ({
+        background: { alpha: 1, color: 0x111111, paddingX: 6, paddingY: 4 },
+        keepWithin,
+        offsetX: 7,
+        offsetY: 7,
+        placement,
+        rect: detection.rect!,
+        text: "nose",
+      });
+    const point = (x: number, y: number): DetectionFrame => ({
+      detections: [{ id: "nose", rect: { height: 0, width: 0, x, y } }],
+      mediaTime: 1,
+    });
+    const media = { height: 100, width: 100, x: 0, y: 0 };
+    function place(
+      frame: DetectionFrame,
+      placement: LabelPlacement,
+      boundary: typeof media | undefined = media,
+      keepWithin: LabelBoundary | null = "media",
+    ) {
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        detectionTimeline: createTimeline([frame]),
+        getBoundary: () => boundary,
+        labelStyle: { resolve: keptLabel(placement, keepWithin ?? undefined) },
+      });
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+      const [background] = container.children as [FakeGraphics];
+      return { layer, x: background.x, y: background.y };
+    }
+
+    it("places a label that fits exactly as requested", () => {
+      expect(place(point(50, 50), LabelPlacement.Top)).toMatchObject({
+        x: 57,
+        y: 25,
+      });
+    });
+
+    it("flips to the left of a point at the right edge", () => {
+      expect(place(point(90, 50), LabelPlacement.Top)).toMatchObject({
+        x: 51,
+        y: 25,
+      });
+      // Unkept, the same label runs past the edge.
+      expect(
+        place(point(90, 50), LabelPlacement.Top, media, null),
+      ).toMatchObject({ x: 97 });
+    });
+
+    it("shifts a label right at the left edge when neither side fits", () => {
+      const box: DetectionFrame = {
+        detections: [
+          { id: "box", rect: { height: 20, width: 20, x: -2, y: 50 } },
+        ],
+        mediaTime: 1,
+      };
+      expect(place(box, LabelPlacement.Top)).toMatchObject({ x: 0, y: 15 });
+      expect(place(point(3, 50), LabelPlacement.Center)).toMatchObject({
+        x: 0,
+        y: 48,
+      });
+    });
+
+    it("flips below a point at the top edge", () => {
+      expect(place(point(50, 5), LabelPlacement.Top)).toMatchObject({
+        x: 57,
+        y: 12,
+      });
+    });
+
+    it("flips a label placed below back above a point at the bottom edge", () => {
+      expect(place(point(50, 95), LabelPlacement.Bottom)).toMatchObject({
+        x: 57,
+        y: 70,
+      });
+    });
+
+    it("shifts inside where neither side of the point fits", () => {
+      const short = { height: 30, width: 100, x: 0, y: 0 };
+      expect(place(point(50, 15), LabelPlacement.Top, short)).toMatchObject({
+        y: 0,
+      });
+      expect(place(point(50, 15), LabelPlacement.Bottom, short)).toMatchObject({
+        y: 12,
+      });
+    });
+
+    it("draws over the margin inside the viewport and reports how far", () => {
+      const viewport = { height: 180, width: 180, x: -40, y: -40 };
+      const { layer, x, y } = place(
+        point(90, 5),
+        LabelPlacement.Top,
+        viewport,
+        "viewport",
+      );
+      expect({ x, y }).toEqual({ x: 97, y: -20 });
+      expect(layer.getViewportLabelBounds()).toEqual({
+        height: 18,
+        width: 32,
+        x: 97,
+        y: -20,
+      });
+      expect(layer.keepsLabelsWithin()).toBe(true);
+      expect(
+        place(point(90, 5), LabelPlacement.Top).layer.getViewportLabelBounds(),
+      ).toBeNull();
+    });
+
+    it("places a kept label again when the viewport moves", () => {
+      let boundary = media;
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        detectionTimeline: createTimeline([point(60, 50)]),
+        getBoundary: () => boundary,
+        labelStyle: { resolve: keptLabel(LabelPlacement.Top, "media") },
+      });
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+      const [background] = container.children as [FakeGraphics];
+      expect(background.x).toBe(67);
+
+      // A pan that hides the media right of x = 90 leaves frame and scale
+      // unchanged, and still has to move the label.
+      boundary = { height: 100, width: 100, x: -10, y: 0 };
+      layer.drawFrame(1);
+      expect(background.x).toBe(21);
+    });
+
+    it("leaves the label of a box outside the area beside its box, unpickable at the edge", () => {
+      // Zoomed in on the top-left of the media: this box is right of the view.
+      const offScreen: DetectionFrame = {
+        detections: [
+          { id: "far", rect: { height: 20, width: 20, x: 200, y: 50 } },
+        ],
+        mediaTime: 1,
+      };
+      const { layer, x, y } = place(
+        offScreen,
+        LabelPlacement.Top,
+        media,
+        "viewport",
+      );
+
+      // As requested, not pinned at the right edge (x = 68).
+      expect({ x, y }).toEqual({ x: 197, y: 15 });
+      expect(layer.pickDetectionAtPoint({ x: 80, y: 20 }, 1)).toBeNull();
+      expect(layer.getViewportLabelBounds()).toBeNull();
+    });
+
+    it("re-places only kept labels when only the boundary moves", () => {
+      let boundary = { height: 100, width: 100, x: 0, y: 0 };
+      const getBoundary = vi.fn((kind: LabelBoundary) =>
+        kind === "media" ? boundary : undefined,
+      );
+      const resolve = vi.fn((detection: Detection) => ({
+        ...keptLabel(LabelPlacement.Top, "media")(detection, {} as never)!,
+        keepWithin: detection.id === "nose" ? ("media" as const) : undefined,
+      }));
+      const frame: DetectionFrame = {
+        detections: [
+          { id: "nose", rect: { height: 0, width: 0, x: 60, y: 50 } },
+          { id: "eye", rect: { height: 0, width: 0, x: 20, y: 50 } },
+          { id: "ear", rect: { height: 0, width: 0, x: 30, y: 80 } },
+        ],
+        mediaTime: 1,
+      };
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        detectionTimeline: createTimeline([frame]),
+        getBoundary,
+        labelStyle: { resolve },
+      });
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+      const [nose, , eye] = container.children as FakeGraphics[];
+      expect(resolve).toHaveBeenCalledTimes(3);
+      // Each boundary a drawn label uses is read once per draw.
+      expect(getBoundary.mock.calls).toEqual([["media"]]);
+      expect([nose!.x, eye!.x]).toEqual([67, 27]);
+
+      resolve.mockClear();
+      getBoundary.mockClear();
+      layer.drawFrame(1);
+      expect(nose!.x).toBe(67);
+
+      // A pan that hides the media right of x = 90.
+      boundary = { height: 100, width: 90, x: 0, y: 0 };
+      layer.drawFrame(1);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(getBoundary.mock.calls).toEqual([["media"], ["media"]]);
+      expect([nose!.x, eye!.x]).toEqual([21, 27]);
+    });
+
+    it("keeps a label on its translated box when a pan moves the boundary", () => {
+      let boundary = { height: 100, width: 200, x: 0, y: 0 };
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        detectionTimeline: createTimeline([point(50, 50)]),
+        getBoundary: () => boundary,
+        labelStyle: { resolve: keptLabel(LabelPlacement.Top, "media") },
+      });
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+      const [background] = container.children as [FakeGraphics];
+
+      // Mid-move: the point is dragged 40 to the right.
+      layer.translateDetection("nose", 40, 0);
+      expect(background.x).toBe(97);
+
+      // Panning mid-move flips the label left of the dragged point, not back
+      // to the committed one (x = 57).
+      boundary = { height: 100, width: 120, x: 0, y: 0 };
+      layer.drawFrame(1);
+      expect(background.x).toBe(51);
+    });
+
+    it("reports a box's label once a pan brings the box into view at the same place", () => {
+      let boundary = { height: 100, width: 100, x: 0, y: 0 };
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        // Right of the view: placed as requested, at x = 127.
+        detectionTimeline: createTimeline([point(120, 50)]),
+        getBoundary: () => boundary,
+        labelStyle: { resolve: keptLabel(LabelPlacement.Top, "viewport") },
+      });
+      layer.createContainer();
+      layer.drawFrame(1);
+      expect(layer.getViewportLabelBounds()).toBeNull();
+
+      // In view now, and its requested place fits, so it does not move.
+      boundary = { height: 100, width: 100, x: 100, y: 0 };
+      layer.drawFrame(1);
+      expect(layer.getViewportLabelBounds()).toEqual({
+        height: 18,
+        width: 32,
+        x: 127,
+        y: 25,
+      });
+    });
+
+    it("keeps a creation preview's label inside through a pan", () => {
+      let boundary = { height: 100, width: 200, x: 0, y: 0 };
+      const layer = createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        detectionTimeline: createTimeline([{ detections: [], mediaTime: 1 }]),
+        getBoundary: () => boundary,
+        labelStyle: { resolve: keptLabel(LabelPlacement.Top, "viewport") },
+      });
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+      layer.drawCreationPreview(
+        { id: "draft", rect: { height: 0, width: 0, x: 90, y: 50 } },
+        1,
+        1,
+      );
+      const [background] = container.children as [FakeGraphics];
+      expect(background.x).toBe(97);
+
+      // A pan leaves the draft near the right edge: its label flips left.
+      boundary = { height: 100, width: 120, x: 0, y: 0 };
+      layer.drawFrame(1);
+      expect(background.x).toBe(51);
+      expect(layer.getViewportLabelBounds()).toMatchObject({ x: 51 });
+    });
+
+    it("keeps a fast-translated label inside", () => {
+      const { layer } = place(point(50, 50), LabelPlacement.Top);
+      const container = layer.createContainer() as FakeContainer;
+      const [background] = container.children as [FakeGraphics];
+      expect(layer.translateDetection("nose", 40, 0)).toBe(true);
+      expect(background.x).toBe(51);
+    });
   });
 
   it("renders creation labels with the committed label style", () => {

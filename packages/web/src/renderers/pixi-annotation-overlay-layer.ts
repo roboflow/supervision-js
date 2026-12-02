@@ -9,12 +9,15 @@ import {
   resolveStyleValue,
   type AnnotationEditingEngine,
   type AnnotationEditingPreviewStyleContext,
+  type AnnotationGuideContext,
+  type AnnotationGuideExtent,
   type AnnotationOverlayStyle,
   type AnnotationStyleContext,
   type AnnotationVisibility,
   type BoxFillStyle,
   type BoxStrokeStyle,
   type DetectionFrame,
+  type DetectionPickResult,
   type DetectionStyleValue,
   type Detection,
   type KeypointStyle,
@@ -41,24 +44,57 @@ export interface PixiAnnotationHandleBounds {
   readonly bottom: number;
 }
 
+/** What the pointer guides are drawn from. */
+export interface PixiAnnotationGuideDrawContext {
+  frame: DetectionFrame | undefined;
+  /** Pointer over the interaction hit area, in media pixels. */
+  pointer: Point | null;
+  marquee: { x: number; y: number; width: number; height: number } | null;
+  viewportScale: number;
+  mediaWidth: number;
+  mediaHeight: number;
+  hoveredPick?: DetectionPickResult | null;
+  /** Kind of the selected annotation's handle under the pointer. */
+  hoveredHandle?: AnnotationHandleKind | null;
+  /** Pointer anywhere over the viewport, margin included, in media pixels. */
+  viewportPointer?: Point | null;
+  /** The whole viewport in media pixels. */
+  viewportBounds?: PixiAnnotationHandleBounds;
+}
+
+export interface PixiAnnotationOverlayDrawContext extends PixiAnnotationGuideDrawContext {
+  selectedDetectionIds: readonly (string | number)[];
+  visibility?: AnnotationVisibility;
+  previewOverlay?: PreviewOverlayData | null;
+  now: number;
+}
+
 export interface PixiAnnotationOverlayLayer {
   attachGraphics(graphics: PixiGraphics): void;
+  /**
+   * Gives the guides a surface of their own, so a move that only moves them
+   * redraws nothing else. Without it they draw with the rest of the overlay.
+   */
+  attachGuideGraphics(graphics: PixiGraphics): void;
   setStyle(style: AnnotationOverlayStyle | null | undefined): void;
   setKeypointStyle(style: KeypointStyle | null | undefined): void;
   setShapeStyle(style: ShapeStyle | null | undefined): void;
   getRenderedEditingBox(): PixiRenderedEditingBox | undefined;
-  draw(context: {
-    frame: DetectionFrame | undefined;
-    selectedDetectionIds: readonly (string | number)[];
-    pointer: Point | null;
-    marquee: { x: number; y: number; width: number; height: number } | null;
-    viewportScale: number;
-    mediaWidth: number;
-    mediaHeight: number;
-    visibility?: AnnotationVisibility;
-    previewOverlay?: PreviewOverlayData | null;
-    now: number;
-  }): PixiAnnotationHandleBounds | undefined;
+  getGuideExtent(): AnnotationGuideExtent;
+  /**
+   * Whether guides may move on any pointer move: they span the viewport, or
+   * `visible` shows them without a creation tool.
+   */
+  guidesFollowPointer(): boolean;
+  /** Where the guides last drawn cross, in media pixels. */
+  getDrawnGuidePoint(): Point | undefined;
+  /** Media-space bounds of the guides last drawn across the viewport. */
+  getViewportGuideBounds(): PixiAnnotationHandleBounds | undefined;
+  draw(
+    context: PixiAnnotationOverlayDrawContext,
+  ): PixiAnnotationHandleBounds | undefined;
+  /** Redraws only the guides, on their own surface; a no-op without one. */
+  drawGuides(context: PixiAnnotationGuideDrawContext): void;
 }
 
 export interface PixiRenderedEditingBox {
@@ -73,7 +109,10 @@ export function createPixiAnnotationOverlayLayer(
   initialShapeStyle?: ShapeStyle | null,
 ): PixiAnnotationOverlayLayer {
   let graphics: PixiGraphics | undefined;
+  let guideGraphics: PixiGraphics | undefined;
   let renderedEditingBox: PixiRenderedEditingBox | undefined;
+  let viewportGuideBounds: PixiAnnotationHandleBounds | undefined;
+  let drawnGuidePoint: Point | undefined;
   let style = resolveAnnotationOverlayStyle(initialStyle);
   let keypointStyle =
     initialKeypointStyle === undefined
@@ -84,6 +123,9 @@ export function createPixiAnnotationOverlayLayer(
   return {
     attachGraphics(next) {
       graphics = next;
+    },
+    attachGuideGraphics(next) {
+      guideGraphics = next;
     },
     setStyle(next) {
       if (next !== undefined) style = resolveAnnotationOverlayStyle(next);
@@ -97,8 +139,26 @@ export function createPixiAnnotationOverlayLayer(
     getRenderedEditingBox() {
       return renderedEditingBox;
     },
+    getGuideExtent() {
+      return style.guide.extent ?? "media";
+    },
+    guidesFollowPointer() {
+      const { extent, visible } = style.guide;
+      return (
+        extent === "viewport" ||
+        visible === true ||
+        typeof visible === "function"
+      );
+    },
+    getDrawnGuidePoint() {
+      return drawnGuidePoint;
+    },
+    getViewportGuideBounds() {
+      return viewportGuideBounds;
+    },
     draw(context) {
       renderedEditingBox = undefined;
+      if (guideGraphics) redrawGuides(guideGraphics, context);
       if (!graphics) return;
       graphics.clear();
       drawExternalPreview(
@@ -122,11 +182,24 @@ export function createPixiAnnotationOverlayLayer(
         editingEngine,
       );
       drawMarquee(graphics, context.marquee, style);
-      drawGuides(graphics, editingEngine, context, style);
+      if (!guideGraphics) redrawGuides(graphics, context);
       drawLoading(graphics, context, style);
       return handleBounds;
     },
+    drawGuides(context) {
+      if (guideGraphics) redrawGuides(guideGraphics, context);
+    },
   };
+
+  function redrawGuides(
+    target: PixiGraphics,
+    context: PixiAnnotationGuideDrawContext,
+  ) {
+    if (target === guideGraphics) target.clear();
+    const guides = drawGuides(target, editingEngine, context, style);
+    drawnGuidePoint = guides?.point;
+    viewportGuideBounds = guides?.viewportBounds;
+  }
 }
 
 function drawEditingPreview(
@@ -578,19 +651,65 @@ function drawMarquee(
   graphics.fill(style.marquee.fill);
 }
 
+/**
+ * Crosshair through the pointer. Media guides follow the pointer over the
+ * interaction hit area and span the media; viewport guides follow it anywhere
+ * over the viewport and span all of it, and their bounds are returned so the
+ * scene can extend its surface over the margin. Returns nothing when no guides
+ * are drawn.
+ */
 function drawGuides(
   graphics: PixiGraphics,
   engine: AnnotationEditingEngine | undefined,
-  context: Parameters<PixiAnnotationOverlayLayer["draw"]>[0],
+  context: PixiAnnotationGuideDrawContext,
   style: ResolvedAnnotationOverlayStyle,
-) {
-  if (!engine?.hasCreationTool() || !context.pointer || !context.frame) return;
+):
+  | {
+      readonly point: Point;
+      readonly viewportBounds: PixiAnnotationHandleBounds | undefined;
+    }
+  | undefined {
+  const { extent, visible } = style.guide;
+  const spansViewport = extent === "viewport";
+  // Guides the host enables follow the scene's own pointer, which stays under
+  // the cursor through pans and zooms and needs no interaction layer.
+  const followsPointer =
+    spansViewport || visible === true || typeof visible === "function";
+  const bounds = spansViewport
+    ? context.viewportBounds
+    : {
+        left: 0,
+        top: 0,
+        right: context.mediaWidth,
+        bottom: context.mediaHeight,
+      };
+  const pointer = followsPointer ? context.viewportPointer : context.pointer;
+  if (!pointer || !bounds) return;
+  if (
+    followsPointer &&
+    !spansViewport &&
+    (pointer.x < bounds.left ||
+      pointer.x > bounds.right ||
+      pointer.y < bounds.top ||
+      pointer.y > bounds.bottom)
+  )
+    return;
+  if (visible === undefined) {
+    // The original default: media guides for a creation tool over a frame.
+    if (!engine?.hasCreationTool() || !context.frame) return;
+  } else if (
+    typeof visible === "function"
+      ? !visible(resolveGuideContext(pointer, engine, context))
+      : !visible
+  ) {
+    return;
+  }
   for (const stroke of [style.guide.shadowStroke, style.guide.stroke]) {
     drawPixiPath(
       graphics,
       [
-        { x: 0, y: context.pointer.y },
-        { x: context.mediaWidth, y: context.pointer.y },
+        { x: bounds.left, y: pointer.y },
+        { x: bounds.right, y: pointer.y },
       ],
       false,
       stroke,
@@ -599,14 +718,41 @@ function drawGuides(
     drawPixiPath(
       graphics,
       [
-        { x: context.pointer.x, y: 0 },
-        { x: context.pointer.x, y: context.mediaHeight },
+        { x: pointer.x, y: bounds.top },
+        { x: pointer.x, y: bounds.bottom },
       ],
       false,
       stroke,
       context.viewportScale,
     );
   }
+  return {
+    point: { x: pointer.x, y: pointer.y },
+    viewportBounds: spansViewport ? bounds : undefined,
+  };
+}
+
+function resolveGuideContext(
+  point: Point,
+  engine: AnnotationEditingEngine | undefined,
+  context: PixiAnnotationGuideDrawContext,
+): AnnotationGuideContext {
+  const engineKind = engine?.getState().kind ?? AnnotationGestureStateKind.Idle;
+  return {
+    creationTool: engine?.hasCreationTool() ?? false,
+    gestureKind:
+      engineKind === AnnotationGestureStateKind.Idle && context.marquee
+        ? AnnotationGestureStateKind.DragSelecting
+        : engineKind,
+    hoveredHandle: context.hoveredHandle ?? null,
+    hoveredPick: context.hoveredPick ?? null,
+    overMedia:
+      point.x >= 0 &&
+      point.y >= 0 &&
+      point.x <= context.mediaWidth &&
+      point.y <= context.mediaHeight,
+    point: { x: point.x, y: point.y },
+  };
 }
 
 function drawExternalPreview(
@@ -740,6 +886,8 @@ interface ResolvedAnnotationOverlayStyle {
   readonly guide: {
     readonly stroke: BoxStrokeStyle;
     readonly shadowStroke: BoxStrokeStyle;
+    readonly extent?: AnnotationGuideExtent;
+    readonly visible?: NonNullable<AnnotationOverlayStyle["guide"]>["visible"];
   };
   readonly externalPreview: {
     readonly hoverFill: BoxFillStyle;

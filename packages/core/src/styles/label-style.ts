@@ -2,6 +2,7 @@ import { resolveStyleValue } from "#styles/style-value";
 import type { Detection } from "#types/detections";
 import type {
   LabelBackgroundStyle,
+  LabelBoundary,
   LabelDrawInstruction,
   LabelOffsetStyle,
   LabelStyle,
@@ -29,6 +30,12 @@ export interface BaseLabelStyleOptions {
    * Include confidence percentage in the default label text.
    */
   readonly includeConfidence?: boolean;
+  /**
+   * Keep each label fully inside this area, flipping or shifting it where its
+   * placement would cross an edge. Omit to place labels as requested. A part
+   * of a label drawn over the margin around the media picks nothing.
+   */
+  readonly keepWithin?: LabelBoundary;
   /**
    * Label offset in media pixels. Pass a resolver for per-detection label
    * placement.
@@ -109,6 +116,9 @@ export class BaseLabelStyle implements LabelStyle {
     return {
       background,
       ...this.resolveOffset(detection, context),
+      ...(this.options.keepWithin === undefined
+        ? {}
+        : { keepWithin: this.options.keepWithin }),
       placement: this.resolvePlacement(detection, context),
       rect: getDetectionRect(detection)!,
       text,

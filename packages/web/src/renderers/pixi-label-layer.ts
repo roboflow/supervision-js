@@ -4,6 +4,7 @@ import type {
   AnnotationStyleContext,
   Detection,
   LabelBackgroundStyle,
+  LabelBoundary,
   LabelDrawInstruction,
   LabelStyle,
   LabelTextStyle,
@@ -41,6 +42,10 @@ interface PixiLabelEntry {
   textHeight: number;
   textWidth: number;
   instruction: LabelDrawInstruction | undefined;
+  /** Placement the label was drawn at, after any flip to keep it visible. */
+  placement: LabelPlacement;
+  /** Whether `keepWithin` placed it: its box overlaps the boundary. */
+  kept: boolean;
 }
 
 interface LabelHitRect {
@@ -53,6 +58,11 @@ interface LabelHitRect {
 
 type LabelCaptureBounds = Pick<LabelHitRect, "height" | "width" | "x" | "y">;
 
+/** Media-space area a `keepWithin` label is kept inside, or undefined while unknown. */
+export type PixiLabelBoundaryResolver = (
+  boundary: LabelBoundary,
+) => LabelCaptureBounds | undefined;
+
 export interface PixiLabelLayerOptions {
   readonly Container: new () => PixiContainer;
   readonly Graphics: new () => PixiGraphics;
@@ -63,6 +73,8 @@ export interface PixiLabelLayerOptions {
   readonly resolveContextState?: (
     detection: Detection,
   ) => Partial<AnnotationStyleContext>;
+  /** Areas for `keepWithin`; without it, labels are placed as requested. */
+  readonly getBoundary?: PixiLabelBoundaryResolver;
 }
 
 export interface PixiLabelLayer {
@@ -89,6 +101,15 @@ export interface PixiLabelLayer {
     readonly width: number;
     readonly height: number;
   } | null;
+  /** Union of the visible labels kept within the viewport, in media pixels. */
+  getViewportLabelBounds(): {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  } | null;
+  /** Whether a visible label depends on where the viewport is. */
+  keepsLabelsWithin(): boolean;
   pickDetectionAtPoint(
     point: DetectionPickPoint,
     mediaTime: number,
@@ -104,6 +125,7 @@ export function createPixiLabelLayer({
   labelStyle,
   getRenderedBoxes,
   resolveContextState,
+  getBoundary,
 }: PixiLabelLayerOptions): PixiLabelLayer {
   const entries: PixiLabelEntry[] = [];
   let container: PixiContainer | undefined;
@@ -117,7 +139,12 @@ export function createPixiLabelLayer({
   let lastViewportScale = 0;
   let hitRects: LabelHitRect[] = [];
   let previewEntry: PixiLabelEntry | undefined;
+  let previewBounds: LabelCaptureBounds | undefined;
   let previewIndex = 0;
+  // A kept label moves with the viewport. Only the boundaries the drawn labels
+  // use are watched, and a change re-places those labels without a redraw.
+  const frameBoundaries = new Set<LabelBoundary>();
+  let drawnBoundaryKey: string | null = null;
   let backgroundFilter: PixiFilter | null = null;
   let backgroundFilters: PixiFilter[] | null = null;
   let backgroundsGrouped = false;
@@ -155,9 +182,128 @@ export function createPixiLabelLayer({
       textHeight: 0,
       textWidth: 0,
       instruction: undefined,
+      placement: LabelPlacement.Top,
+      kept: false,
     };
     container?.addChild(entry.background, entry.label);
     return entry;
+  };
+
+  /** Resolves each boundary at most once for one draw. */
+  const createBoundaryCache = (): PixiLabelBoundaryResolver | undefined => {
+    if (!getBoundary) return undefined;
+    const cache = new Map<LabelBoundary, LabelCaptureBounds | undefined>();
+    return (boundary) => {
+      if (!cache.has(boundary)) cache.set(boundary, getBoundary(boundary));
+      return cache.get(boundary);
+    };
+  };
+
+  /** The creation preview's boundary, while it shows and keeps within one. */
+  const previewBoundary = () =>
+    previewEntry?.label.visible
+      ? previewEntry.instruction?.keepWithin
+      : undefined;
+
+  const describeBoundaries = (boundaries: PixiLabelBoundaryResolver) =>
+    [...new Set([...frameBoundaries, previewBoundary()])]
+      .filter((boundary) => boundary !== undefined)
+      .map((boundary) => {
+        const rect = boundaries(boundary);
+        return rect
+          ? `${boundary}:${rect.x},${rect.y},${rect.width},${rect.height}`
+          : `${boundary}:`;
+      })
+      .join("|");
+
+  const keepsLabelsWithin = () =>
+    frameBoundaries.size > 0 ||
+    Boolean(
+      previewEntry?.label.visible && previewEntry.instruction?.keepWithin,
+    );
+
+  /**
+   * Moves a retained label to where its instruction places it now, with its
+   * current translation. Reports whether anything moved.
+   */
+  const placeRetainedEntry = (
+    key: string,
+    entry: PixiLabelEntry,
+    boundaries: PixiLabelBoundaryResolver | undefined,
+  ) => {
+    const instruction = entry.instruction;
+    const bounds = boundsByDetectionKey.get(key);
+    if (!instruction || !bounds || !entry.label.visible) return false;
+    if (instruction.layout) {
+      updateBounds(
+        key,
+        drawInstruction(
+          entry,
+          instruction,
+          lastViewportScale,
+          entry.renderedBox,
+          entry.translationX,
+          entry.translationY,
+          false,
+          boundaries,
+        ),
+      );
+      return true;
+    }
+    const anchor = resolveLabelPosition(
+      instruction,
+      bounds.width,
+      bounds.height,
+      entry.translationX,
+      entry.translationY,
+      instruction.keepWithin ? boundaries?.(instruction.keepWithin) : undefined,
+    );
+    // A box coming into view can be kept at the very place it was requested,
+    // and still has to count toward what the canvas covers.
+    const keptChanged = anchor.kept !== entry.kept;
+    entry.kept = anchor.kept;
+    if (
+      anchor.x === bounds.x &&
+      anchor.y === bounds.y &&
+      anchor.placement === entry.placement
+    )
+      return keptChanged;
+    const flipped = anchor.placement !== entry.placement;
+    entry.placement = anchor.placement;
+    const next = { ...bounds, x: anchor.x, y: anchor.y };
+    entry.background.x = next.x;
+    entry.background.y = next.y;
+    if (flipped && instruction.background) {
+      // The box moves with the label, so attachment is judged against the
+      // box where it is drawn now.
+      const box = entry.renderedBox && {
+        ...entry.renderedBox,
+        x: entry.renderedBox.x + entry.translationX,
+        y: entry.renderedBox.y + entry.translationY,
+      };
+      drawBackground(
+        entry,
+        instruction.background,
+        next.x,
+        next.y,
+        next.width,
+        next.height,
+        lastViewportScale,
+        resolveRoundedCorners(
+          instruction.background,
+          anchor.placement,
+          next,
+          box,
+          lastViewportScale,
+        ),
+      );
+    }
+    entry.label.x =
+      next.x + (instruction.background?.paddingX ?? 0) / lastViewportScale;
+    entry.label.y =
+      next.y + (instruction.background?.paddingY ?? 0) / lastViewportScale;
+    updateBounds(key, next);
+    return true;
   };
 
   const ensureEntry = (index: number) => {
@@ -172,6 +318,7 @@ export function createPixiLabelLayer({
   };
 
   const hideCreationPreview = () => {
+    previewBounds = undefined;
     if (!previewEntry) return;
     previewEntry.background.visible = false;
     previewEntry.label.visible = false;
@@ -240,9 +387,11 @@ export function createPixiLabelLayer({
     mediaTime: number,
     viewportScale: number,
     renderedBoxes: ReadonlyMap<number, Rect> | undefined,
+    boundaries: PixiLabelBoundaryResolver | undefined,
   ) => {
     let drawnCount = 0;
     clearLayout();
+    frameBoundaries.clear();
 
     if (!currentLabelStyle) {
       hideEntriesFrom(0);
@@ -276,9 +425,14 @@ export function createPixiLabelLayer({
         instruction,
         viewportScale,
         renderedBoxes?.get(detectionIndex),
+        0,
+        0,
+        true,
+        boundaries,
       );
       const key = detectionKey(detection, detectionIndex);
       entriesByDetectionKey.set(key, entry);
+      if (instruction.keepWithin) frameBoundaries.add(instruction.keepWithin);
       const bounds = { ...hitRect, detectionIndex };
       boundsByDetectionKey.set(key, bounds);
       hitRects.push(bounds);
@@ -318,6 +472,33 @@ export function createPixiLabelLayer({
         drawnStyleVersion === styleVersion &&
         resolvedViewportScale === lastViewportScale
       ) {
+        // Only the boundaries can have moved: re-place the kept labels.
+        if (drawnBoundaryKey === null) return;
+        const boundaries = createBoundaryCache()!;
+        const key = describeBoundaries(boundaries);
+        if (key === drawnBoundaryKey) return;
+        drawnBoundaryKey = key;
+        let moved = false;
+        for (const [entryKey, entry] of entriesByDetectionKey) {
+          if (entry.instruction?.keepWithin) {
+            moved = placeRetainedEntry(entryKey, entry, boundaries) || moved;
+          }
+        }
+        // A draft left on screen keeps its label inside through a pan too.
+        if (previewEntry?.instruction && previewBoundary()) {
+          previewBounds = drawInstruction(
+            previewEntry,
+            previewEntry.instruction,
+            resolvedViewportScale,
+            previewEntry.renderedBox,
+            0,
+            0,
+            true,
+            boundaries,
+          );
+          moved = true;
+        }
+        if (moved) syncBackgroundCaptures();
         return;
       }
 
@@ -325,20 +506,27 @@ export function createPixiLabelLayer({
       lastBoxFrame = matchingBoxFrame;
       drawnStyleVersion = styleVersion;
       lastViewportScale = resolvedViewportScale;
+      drawnBoundaryKey = null;
 
       if (!frame) {
+        frameBoundaries.clear();
         clearLayout();
         hideEntriesFrom(0);
         syncBackgroundCaptures();
         return;
       }
 
+      const boundaries = createBoundaryCache();
       redrawFrame(
         frame,
         mediaTime,
         resolvedViewportScale,
         matchingBoxFrame?.rects,
+        boundaries,
       );
+      if ((frameBoundaries.size > 0 || previewBoundary()) && boundaries) {
+        drawnBoundaryKey = describeBoundaries(boundaries);
+      }
       syncBackgroundCaptures();
     },
 
@@ -371,18 +559,29 @@ export function createPixiLabelLayer({
         previewIndex = entries.length;
         previewEntry = createEntry();
       }
-      drawInstruction(
+      const boundaries = createBoundaryCache();
+      previewBounds = drawInstruction(
         previewEntry,
         instruction,
         resolvedViewportScale,
         renderedBox,
+        0,
+        0,
+        true,
+        boundaries,
       );
+      // Watch the preview's boundary from here, unless the frame's labels
+      // already set what the next draw compares against.
+      if (drawnBoundaryKey === null && instruction.keepWithin && boundaries) {
+        drawnBoundaryKey = describeBoundaries(boundaries);
+      }
       syncBackgroundCaptures();
     },
 
     updateEditingBox(id, renderedBox, preview) {
       const activeKey = `id:${String(id)}`;
       let captureContentsChanged = false;
+      const boundaries = createBoundaryCache();
       for (const [key, entry] of entriesByDetectionKey) {
         const bounds = boundsByDetectionKey.get(key);
         const instruction = entry.instruction;
@@ -406,7 +605,7 @@ export function createPixiLabelLayer({
               lastViewportScale,
               resolveRoundedCorners(
                 instruction.background,
-                instruction.placement ?? LabelPlacement.Top,
+                entry.placement,
                 bounds,
                 renderedBox,
                 lastViewportScale,
@@ -444,6 +643,7 @@ export function createPixiLabelLayer({
             previewInstruction ? 0 : entry.translationX,
             previewInstruction ? 0 : entry.translationY,
             false,
+            boundaries,
           ),
         );
       }
@@ -479,27 +679,11 @@ export function createPixiLabelLayer({
             x,
             y,
             false,
+            createBoundaryCache(),
           ),
         );
       } else if (entry.instruction) {
-        const bounds = boundsByDetectionKey.get(key);
-        if (bounds) {
-          const anchor = resolveLabelPosition(
-            entry.instruction,
-            bounds.width,
-            bounds.height,
-          );
-          const next = { ...bounds, x: anchor.x + x, y: anchor.y + y };
-          entry.background.x = next.x;
-          entry.background.y = next.y;
-          entry.label.x =
-            next.x +
-            (entry.instruction.background?.paddingX ?? 0) / lastViewportScale;
-          entry.label.y =
-            next.y +
-            (entry.instruction.background?.paddingY ?? 0) / lastViewportScale;
-          updateBounds(key, next);
-        }
+        placeRetainedEntry(key, entry, createBoundaryCache());
       }
       syncBackgroundCaptures();
       return true;
@@ -519,6 +703,37 @@ export function createPixiLabelLayer({
         y: bounds.y,
       };
     },
+
+    getViewportLabelBounds() {
+      if (!keepsLabelsWithin()) return null;
+      let union: LabelCaptureBounds | undefined;
+      for (const [key, entry] of entriesByDetectionKey) {
+        const bounds = boundsByDetectionKey.get(key);
+        if (
+          !bounds ||
+          !entry.label.visible ||
+          !entry.kept ||
+          entry.instruction?.keepWithin !== "viewport"
+        )
+          continue;
+        union = union ? unionCaptureBounds(union, bounds) : bounds;
+      }
+      if (
+        previewBounds &&
+        previewEntry?.label.visible &&
+        previewEntry.kept &&
+        previewEntry.instruction?.keepWithin === "viewport"
+      ) {
+        union = union
+          ? unionCaptureBounds(union, previewBounds)
+          : previewBounds;
+      }
+      return union
+        ? { height: union.height, width: union.width, x: union.x, y: union.y }
+        : null;
+    },
+
+    keepsLabelsWithin,
 
     pickDetectionAtPoint(point, mediaTime) {
       const frame = detectionTimeline.selectFrame(mediaTime);
@@ -561,6 +776,9 @@ export function createPixiLabelLayer({
       hideCreationPreview();
       entries.length = 0;
       previewEntry = undefined;
+      previewBounds = undefined;
+      frameBoundaries.clear();
+      drawnBoundaryKey = null;
       clearLayout();
       container = undefined;
     },
@@ -575,6 +793,7 @@ function drawInstruction(
   translationX = 0,
   translationY = 0,
   retainInstruction = true,
+  getBoundary?: PixiLabelBoundaryResolver,
 ) {
   if (retainInstruction) {
     entry.instruction = instruction;
@@ -614,13 +833,17 @@ function drawInstruction(
   entry.textHeight = entry.label.height;
   const width = entry.textWidth + paddingX * 2;
   const height = entry.textHeight + paddingY * 2;
-  const anchor = resolveLabelPosition(instruction, width, height);
-  const measured = {
-    x: anchor.x + translationX,
-    y: anchor.y + translationY,
+  const anchor = resolveLabelPosition(
+    instruction,
     width,
     height,
-  };
+    translationX,
+    translationY,
+    instruction.keepWithin ? getBoundary?.(instruction.keepWithin) : undefined,
+  );
+  entry.placement = anchor.placement;
+  entry.kept = anchor.kept;
+  const measured = { x: anchor.x, y: anchor.y, width, height };
   const adjusted = instruction.layout?.(measured, viewportScale);
   const { x, y } = adjusted ?? measured;
   if (
@@ -647,7 +870,7 @@ function drawInstruction(
 
   const corners = resolveRoundedCorners(
     background,
-    instruction.placement ?? LabelPlacement.Top,
+    anchor.placement,
     { x, y, width, height },
     renderedBox,
     viewportScale,
@@ -724,7 +947,107 @@ function unionCaptureBounds(
   };
 }
 
+/**
+ * Top-left of a measured label. With a boundary, each axis keeps the requested
+ * side when the label fits there, flips to the other side of the rectangle
+ * when that fits instead, and otherwise shifts the requested position inside.
+ */
 function resolveLabelPosition(
+  instruction: LabelDrawInstruction,
+  width: number,
+  height: number,
+  translationX = 0,
+  translationY = 0,
+  boundary?: LabelCaptureBounds,
+): { x: number; y: number; placement: LabelPlacement; kept: boolean } {
+  const placement = instruction.placement ?? LabelPlacement.Top;
+  const { rect } = instruction;
+  const left = rect.x - rect.width / 2 + translationX;
+  const top = rect.y - rect.height / 2 + translationY;
+  const right = left + rect.width;
+  const bottom = top + rect.height;
+  // A box outside the area keeps its label beside it, out of view with it,
+  // rather than pinned to the edge.
+  if (
+    !boundary ||
+    right < boundary.x ||
+    left > boundary.x + boundary.width ||
+    bottom < boundary.y ||
+    top > boundary.y + boundary.height
+  ) {
+    const anchor = resolveRequestedLabelPosition(instruction, width, height);
+    return {
+      kept: false,
+      placement,
+      x: anchor.x + translationX,
+      y: anchor.y + translationY,
+    };
+  }
+
+  const offsetX = instruction.offsetX ?? 0;
+  const offsetY = instruction.offsetY ?? 0;
+  const above = top - height - offsetY;
+  const below = bottom + offsetY;
+  const insideTop = top + offsetY;
+  const insideBottom = bottom - height - offsetY;
+  const vertical: readonly (readonly [number, LabelPlacement])[] =
+    placement === LabelPlacement.Top
+      ? [
+          [above, LabelPlacement.Top],
+          [below, LabelPlacement.Bottom],
+        ]
+      : placement === LabelPlacement.Bottom
+        ? [
+            [below, LabelPlacement.Bottom],
+            [above, LabelPlacement.Top],
+          ]
+        : placement === LabelPlacement.InsideTop
+          ? [
+              [insideTop, LabelPlacement.InsideTop],
+              [insideBottom, LabelPlacement.InsideBottom],
+            ]
+          : placement === LabelPlacement.InsideBottom
+            ? [
+                [insideBottom, LabelPlacement.InsideBottom],
+                [insideTop, LabelPlacement.InsideTop],
+              ]
+            : [[rect.y + translationY - height / 2 + offsetY, placement]];
+  const horizontal =
+    placement === LabelPlacement.Center
+      ? [rect.x + translationX - width / 2 + offsetX]
+      : [left + offsetX, right - width - offsetX];
+  const [y, keptPlacement] = keepWithinSpan(
+    vertical,
+    height,
+    boundary.y,
+    boundary.y + boundary.height,
+  );
+  const [x] = keepWithinSpan(
+    horizontal.map((start) => [start, placement] as const),
+    width,
+    boundary.x,
+    boundary.x + boundary.width,
+  );
+  return { kept: true, placement: keptPlacement, x, y };
+}
+
+/** First candidate that fits the span, else the first shifted inside it. */
+function keepWithinSpan(
+  candidates: readonly (readonly [number, LabelPlacement])[],
+  size: number,
+  min: number,
+  max: number,
+): readonly [number, LabelPlacement] {
+  const fitting = candidates.find(
+    ([start]) => start >= min && start + size <= max,
+  );
+  if (fitting) return fitting;
+  const [start, placement] = candidates[0]!;
+  // A label larger than the span keeps its leading edge visible.
+  return [Math.max(min, Math.min(start, max - size)), placement];
+}
+
+function resolveRequestedLabelPosition(
   instruction: LabelDrawInstruction,
   width: number,
   height: number,
