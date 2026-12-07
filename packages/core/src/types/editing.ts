@@ -123,6 +123,30 @@ export interface AnnotationEditingState {
   readonly activeDetectionId: string | number | null;
   readonly activeHandleId: string | null;
   readonly pointerId: number | null;
+  /**
+   * Media-space point the gesture is placing, where `preview` has it after
+   * the engine's own constraints. Follow this rather than the pointer, for
+   * example to magnify the pixels around it: a polygon vertex or box edge
+   * stops at the media bounds when the input carries `mediaDimensions`, and a
+   * box keeps its minimum size and lets a corner cross the opposite one, so
+   * the point can lag behind the pointer or leave it.
+   *
+   * While `Resizing`, once the handle has moved: the dragged polygon or
+   * polyline vertex (an inserted one too), keypoint, or corner of a box or
+   * oriented box. For a side, the point of the moved side nearest the
+   * pointer, not its midpoint. Keypoints, polyline vertices and oriented
+   * boxes are not bounded by the media.
+   *
+   * While `Creating`: the dragged corner of a new box, bounded by the media;
+   * the end of a multi-click draft, which follows the pointer between clicks
+   * and returns to the last vertex on Undo or an interrupted contact; or the
+   * last point of a freehand stroke.
+   *
+   * `null` otherwise: idle, moving or rotating a whole shape, and a pressed
+   * handle that has not moved yet. Optional so custom engines need not
+   * report it; `createAnnotationEditingEngine()` always does.
+   */
+  readonly activePoint?: Point | null;
 }
 
 export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions {

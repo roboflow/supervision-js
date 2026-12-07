@@ -29,8 +29,8 @@ import { createAnnotationEditingEngine } from "#interactions/annotation-editing-
 
 /**
  * These fixtures are written against the public shapes as they existed before
- * live ingestion, coverage finalization, typed media errors, and draft Undo
- * were added.
+ * live ingestion, coverage finalization, typed media errors, draft Undo, and
+ * the editing state's active point were added.
  * They exist to fail `typecheck` if any of those additions ever becomes a
  * required member again, because that would break structurally typed consumer
  * code that never opted into the new capabilities.
@@ -166,6 +166,11 @@ describe("public contract compatibility", () => {
     expect(legacyEditingEngine.undoCreation).toBeUndefined();
     expect(legacyEditingEngine.pointerCancel).toBeUndefined();
     expect(legacyDraftUndoEngine.pointerCancel).toBeUndefined();
+  });
+
+  it("keeps editing states written before the active point assignable", () => {
+    expect(legacyEditingEngine.getState().activePoint).toBeUndefined();
+    expect(createAnnotationEditingEngine().getState().activePoint).toBeNull();
   });
 
   it("guarantees contact cancellation on the built-in editing engine", () => {

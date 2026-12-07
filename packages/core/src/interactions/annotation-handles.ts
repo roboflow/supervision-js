@@ -139,22 +139,56 @@ export function applyAnnotationHandleDrag(
   mediaDimensions?: Pick<Rect, "width" | "height">,
   startPoint?: Point,
 ): Detection {
+  return dragAnnotationHandle(
+    detection,
+    handle,
+    point,
+    mediaDimensions,
+    startPoint,
+  ).detection;
+}
+
+/** A handle drag's result: the edited detection and the point it placed. */
+export interface AnnotationHandleDrag {
+  readonly detection: Detection;
+  /**
+   * Media-space point the handle placed in `detection`: the dragged vertex,
+   * inserted vertex, keypoint or box corner, or the moved side's point nearest
+   * the pointer. Null for a rotation and for a drag that changes nothing.
+   */
+  readonly point: Point | null;
+}
+
+/**
+ * `applyAnnotationHandleDrag()`, with the point the drag placed, worked out by
+ * the same steps so the two cannot disagree.
+ */
+export function dragAnnotationHandle(
+  detection: Detection,
+  handle: AnnotationHandleDefinition,
+  point: Point,
+  mediaDimensions?: Pick<Rect, "width" | "height">,
+  startPoint?: Point,
+): AnnotationHandleDrag {
   if (detection.orientedBox && handle.id.startsWith("obb-")) {
     const rectangle = getOrientedRectangleGeometry(detection.orientedBox);
-    if (!rectangle) return detection;
+    if (!rectangle) return { detection, point: null };
     if (handle.kind === AnnotationHandleKind.Rotate) {
       const start = startPoint ?? handle.point;
       if (Math.hypot(point.x - rectangle.x, point.y - rectangle.y) < 1e-9)
-        return detection;
+        return { detection, point: null };
       const delta =
         Math.atan2(point.y - rectangle.y, point.x - rectangle.x) -
         Math.atan2(start.y - rectangle.y, start.x - rectangle.x);
       return {
-        ...detection,
-        orientedBox: createOrientedBoxGeometry(
-          rectangle,
-          rectangle.rotation + delta,
-        ),
+        detection: {
+          ...detection,
+          orientedBox: createOrientedBoxGeometry(
+            rectangle,
+            rectangle.rotation + delta,
+          ),
+        },
+        point: null,
       };
     }
     if (handle.kind === AnnotationHandleKind.Resize) {
@@ -171,25 +205,36 @@ export function applyAnnotationHandleDrag(
         undefined,
         1,
       );
+      const project = ({ x, y }: Point): Point => ({
+        x: rectangle.x + x * cos - y * sin,
+        y: rectangle.y + x * sin + y * cos,
+      });
       return {
-        ...detection,
-        orientedBox: createOrientedBoxGeometry(
-          {
-            x: rectangle.x + local.x * cos - local.y * sin,
-            y: rectangle.y + local.x * sin + local.y * cos,
-            width: local.width,
-            height: local.height,
-          },
-          rectangle.rotation,
-        ),
+        detection: {
+          ...detection,
+          orientedBox: createOrientedBoxGeometry(
+            {
+              ...project(local.rect),
+              width: local.rect.width,
+              height: local.rect.height,
+            },
+            rectangle.rotation,
+          ),
+        },
+        point: project(local.point),
       };
     }
   }
   if (detection.rect && handle.kind === AnnotationHandleKind.Resize) {
-    const rect = resizeRect(detection.rect, handle.id, point, mediaDimensions);
+    const { rect, point: placed } = resizeRect(
+      detection.rect,
+      handle.id,
+      point,
+      mediaDimensions,
+    );
     const boxRelative = detection.keypoints?.boxRelative;
     if (!detection.keypoints || !boxRelative?.some(Boolean)) {
-      return { ...detection, rect };
+      return { detection: { ...detection, rect }, point: placed };
     }
     // Box-relative keypoints (unplaced template points) follow the rect;
     // points the user positioned keep their coordinates.
@@ -197,19 +242,22 @@ export function applyAnnotationHandleDrag(
     const scaleX = from.width > 0 ? rect.width / from.width : 1;
     const scaleY = from.height > 0 ? rect.height / from.height : 1;
     return {
-      ...detection,
-      keypoints: {
-        ...detection.keypoints,
-        points: detection.keypoints.points.map((keypoint, index) =>
-          boxRelative[index]
-            ? {
-                x: rect.x + (keypoint.x - from.x) * scaleX,
-                y: rect.y + (keypoint.y - from.y) * scaleY,
-              }
-            : keypoint,
-        ),
+      detection: {
+        ...detection,
+        keypoints: {
+          ...detection.keypoints,
+          points: detection.keypoints.points.map((keypoint, index) =>
+            boxRelative[index]
+              ? {
+                  x: rect.x + (keypoint.x - from.x) * scaleX,
+                  y: rect.y + (keypoint.y - from.y) * scaleY,
+                }
+              : keypoint,
+          ),
+        },
+        rect,
       },
-      rect,
+      point: placed,
     };
   }
 
@@ -227,22 +275,36 @@ export function applyAnnotationHandleDrag(
   ) {
     const key = detection.polygon ? "polygon" : "polyline";
     const geometry = detection[key];
-    if (!geometry) return detection;
+    if (!geometry) return { detection, point: null };
     const points = [...geometry.points];
     points.splice(handle.edgeIndex + 1, 0, polygonPoint);
-    return { ...detection, [key]: { points } };
+    return {
+      detection: { ...detection, [key]: { points } },
+      point: polygonPoint,
+    };
   }
 
-  if (handle.geometryIndex === undefined) return detection;
+  if (handle.geometryIndex === undefined) return { detection, point: null };
   if (detection.polygon)
-    return replacePathPoint(
-      detection,
-      "polygon",
-      handle.geometryIndex,
-      polygonPoint,
-    );
+    return {
+      detection: replacePathPoint(
+        detection,
+        "polygon",
+        handle.geometryIndex,
+        polygonPoint,
+      ),
+      point: polygonPoint,
+    };
   if (detection.polyline)
-    return replacePathPoint(detection, "polyline", handle.geometryIndex, point);
+    return {
+      detection: replacePathPoint(
+        detection,
+        "polyline",
+        handle.geometryIndex,
+        point,
+      ),
+      point,
+    };
   if (detection.keypoints) {
     const points = [...detection.keypoints.points];
     points[handle.geometryIndex] = point;
@@ -251,15 +313,18 @@ export function applyAnnotationHandleDrag(
       (relative, index) => relative && index !== handle.geometryIndex,
     );
     return {
-      ...detection,
-      keypoints: {
-        ...detection.keypoints,
-        points,
-        ...(boxRelative ? { boxRelative } : {}),
+      detection: {
+        ...detection,
+        keypoints: {
+          ...detection.keypoints,
+          points,
+          ...(boxRelative ? { boxRelative } : {}),
+        },
       },
+      point,
     };
   }
-  return detection;
+  return { detection, point: null };
 }
 
 export function deleteAnnotationVertex(
@@ -423,13 +488,17 @@ function getPathHandles(
   return handles;
 }
 
+/**
+ * Moves the edges `handle` names to `point`, and returns the resized rect with
+ * the point the handle now sits on.
+ */
 function resizeRect(
   rect: Rect,
   handle: string,
   point: Point,
   mediaDimensions?: Pick<Rect, "width" | "height">,
   minimumSize = 5,
-): Rect {
+): { readonly rect: Rect; readonly point: Point } {
   let left = rect.x - rect.width / 2;
   let right = rect.x + rect.width / 2;
   let top = rect.y - rect.height / 2;
@@ -448,11 +517,29 @@ function resizeRect(
     top = resizeEdge(point.y, bottom, -1, mediaDimensions?.height, minimumSize);
   if (handle.includes("s"))
     bottom = resizeEdge(point.y, top, 1, mediaDimensions?.height, minimumSize);
+  // On each axis the handle drags, it sits on the moved edge, even past the
+  // fixed one. Along a side, it is the side's point nearest the pointer.
+  const along = (value: number, from: number, to: number) =>
+    Math.max(Math.min(from, to), Math.min(value, Math.max(from, to)));
   return {
-    x: (left + right) / 2,
-    y: (top + bottom) / 2,
-    width: Math.abs(right - left),
-    height: Math.abs(bottom - top),
+    rect: {
+      x: (left + right) / 2,
+      y: (top + bottom) / 2,
+      width: Math.abs(right - left),
+      height: Math.abs(bottom - top),
+    },
+    point: {
+      x: handle.includes("w")
+        ? left
+        : handle.includes("e")
+          ? right
+          : along(point.x, left, right),
+      y: handle.includes("n")
+        ? top
+        : handle.includes("s")
+          ? bottom
+          : along(point.y, top, bottom),
+    },
   };
 }
 

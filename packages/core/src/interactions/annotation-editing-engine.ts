@@ -16,11 +16,12 @@ import {
 import type { Detection, Point, Rect } from "#types/detections";
 import type { DetectionPickResult } from "#types/interaction";
 import {
-  applyAnnotationHandleDrag,
   deleteAnnotationVertex,
+  dragAnnotationHandle,
   getAnnotationHandles,
   insertAnnotationVertex,
   offsetDetection,
+  type AnnotationHandleDrag,
 } from "#interactions/annotation-handles";
 
 const MOVE_THRESHOLD = 4;
@@ -98,7 +99,8 @@ export function createAnnotationEditingEngine(
           metaKey: modifiers.metaKey ?? false,
         },
       });
-      setPreview(resolveHandlePreview(active, active.current), active);
+      const drag = resolveHandleDrag(active, active.current);
+      setPreview(drag.detection, active, drag.point);
     },
     setCreationTool(nextTool) {
       if (nextTool === tool) return;
@@ -119,7 +121,7 @@ export function createAnnotationEditingEngine(
       switch (gesture.kind) {
         case "box":
           gesture = { ...gesture, current: input };
-          setPreview(resolveBoxPreview(gesture), gesture);
+          setPreview(resolveBoxPreview(gesture), gesture, boxCorner(gesture));
           break;
         case "move": {
           const moved =
@@ -127,7 +129,7 @@ export function createAnnotationEditingEngine(
           const active = (gesture = { ...gesture, current: input, moved });
           if (moved) {
             const { preview, dx, dy } = resolveMovePreview(active, input);
-            setPreview(preview, active);
+            setPreview(preview, active, null);
             const nextState = state;
             const id = active.detection.id;
             if (gesture === active && id !== undefined) {
@@ -153,7 +155,8 @@ export function createAnnotationEditingEngine(
               : exceedsMoveThreshold(gesture.start, input));
           const active = (gesture = { ...gesture, current: input, moved });
           if (moved) {
-            setPreview(resolveHandlePreview(active, input), active);
+            const drag = resolveHandleDrag(active, input);
+            setPreview(drag.detection, active, drag.point);
           }
           break;
         }
@@ -161,6 +164,7 @@ export function createAnnotationEditingEngine(
           setPreview(
             resolvePathPreview([...gesture.points, input.point]),
             gesture,
+            input.point,
           );
           break;
         case "freehand": {
@@ -173,7 +177,7 @@ export function createAnnotationEditingEngine(
             gesture.points.push(input.point);
           }
           gesture = { ...gesture, current: input };
-          setPreview(resolvePathPreview(gesture.points), gesture);
+          setPreview(resolvePathPreview(gesture.points), gesture, input.point);
           break;
         }
       }
@@ -252,7 +256,7 @@ export function createAnnotationEditingEngine(
       const preview =
         active.kind === "move"
           ? resolveMovePreview(active, input).preview
-          : resolveHandlePreview(active, input);
+          : resolveHandleDrag(active, input).detection;
       if (state === next) commit(preview, active.detection, next);
     },
     pointerCancel(pointerId) {
@@ -268,7 +272,12 @@ export function createAnnotationEditingEngine(
       const last = active.points.at(-1)!;
       const preview = resolvePathPreview([...active.points, last]);
       if (gesture !== active) return;
-      const next = installState({ ...state, pointerId: null, preview });
+      const next = installState({
+        ...state,
+        activePoint: last,
+        pointerId: null,
+        preview,
+      });
       release(press.pointerId);
       publishPreview(next);
     },
@@ -285,7 +294,12 @@ export function createAnnotationEditingEngine(
       gesture.lastTimestamp = null;
       const last = gesture.points.at(-1);
       if (!last) cancel();
-      else setPreview(resolvePathPreview([...gesture.points, last]), gesture);
+      else
+        setPreview(
+          resolvePathPreview([...gesture.points, last]),
+          gesture,
+          last,
+        );
       return true;
     },
     beginHandleDrag(detection, handle, input) {
@@ -303,6 +317,7 @@ export function createAnnotationEditingEngine(
         {
           activeDetectionId: detection.id ?? null,
           activeHandleId: handle.id,
+          activePoint: null,
           kind:
             handle.kind === AnnotationHandleKind.Rotate
               ? AnnotationGestureStateKind.Rotating
@@ -342,7 +357,12 @@ export function createAnnotationEditingEngine(
           : "multiClick");
     if (mode === "drag") {
       const active = (gesture = { current: input, kind: "box", start: input });
-      setPreview(resolveBoxPreview(active), active, input.pointerId);
+      setPreview(
+        resolveBoxPreview(active),
+        active,
+        boxCorner(active),
+        input.pointerId,
+      );
       return;
     }
 
@@ -353,7 +373,12 @@ export function createAnnotationEditingEngine(
         points: [input.point],
         start: input,
       });
-      setPreview(resolvePathPreview([input.point]), active, input.pointerId);
+      setPreview(
+        resolvePathPreview([input.point]),
+        active,
+        input.point,
+        input.pointerId,
+      );
       return;
     }
 
@@ -373,6 +398,7 @@ export function createAnnotationEditingEngine(
       setPreview(
         resolvePathPreview([input.point, input.point]),
         active,
+        input.point,
         input.pointerId,
       );
       return;
@@ -412,6 +438,7 @@ export function createAnnotationEditingEngine(
     setPreview(
       resolvePathPreview([...gesture.points, input.point]),
       gesture,
+      input.point,
       input.pointerId,
     );
   }
@@ -428,6 +455,7 @@ export function createAnnotationEditingEngine(
       {
         activeDetectionId: pick.detection.id ?? null,
         activeHandleId: null,
+        activePoint: null,
         kind: AnnotationGestureStateKind.Moving,
         pointerId: input.pointerId ?? null,
         preview: null,
@@ -443,7 +471,7 @@ export function createAnnotationEditingEngine(
     const dimensions =
       active.current.mediaDimensions ?? active.start.mediaDimensions;
     const start = boundPoint(active.start.point, dimensions);
-    const current = boundPoint(active.current.point, dimensions);
+    const current = boxCorner(active);
     const left = Math.min(start.x, current.x);
     const right = Math.max(start.x, current.x);
     const top = Math.min(start.y, current.y);
@@ -476,11 +504,11 @@ export function createAnnotationEditingEngine(
     );
   }
 
-  function resolveHandlePreview(
+  function resolveHandleDrag(
     active: Extract<ActiveGesture, { kind: "resize" }>,
     input: AnnotationPointerInput,
-  ): Detection {
-    const preview = applyAnnotationHandleDrag(
+  ): AnnotationHandleDrag {
+    const drag = dragAnnotationHandle(
       active.detection,
       active.handle,
       input.point,
@@ -491,13 +519,14 @@ export function createAnnotationEditingEngine(
       active.handle.kind !== AnnotationHandleKind.Rotate ||
       !options.resolveRotation
     )
-      return preview;
+      return drag;
+    const preview = drag.detection;
     const initial =
       active.detection.orientedBox &&
       getOrientedRectangleGeometry(active.detection.orientedBox);
     const candidate =
       preview.orientedBox && getOrientedRectangleGeometry(preview.orientedBox);
-    if (!initial || !candidate) return preview;
+    if (!initial || !candidate) return drag;
     const rotation = options.resolveRotation(candidate.rotation, {
       detection: active.detection,
       initialRotation: initial.rotation,
@@ -506,8 +535,11 @@ export function createAnnotationEditingEngine(
     if (!Number.isFinite(rotation))
       throw new RangeError("resolveRotation must return finite radians");
     return {
-      ...active.detection,
-      orientedBox: createOrientedBoxGeometry(initial, rotation),
+      detection: {
+        ...active.detection,
+        orientedBox: createOrientedBoxGeometry(initial, rotation),
+      },
+      point: null,
     };
   }
 
@@ -562,6 +594,14 @@ export function createAnnotationEditingEngine(
     };
   }
 
+  /** The corner a box creation drags, bounded like the rest of the box. */
+  function boxCorner(active: Extract<ActiveGesture, { kind: "box" }>) {
+    return boundPoint(
+      active.current.point,
+      active.current.mediaDimensions ?? active.start.mediaDimensions,
+    );
+  }
+
   function boundPoint(
     point: Point,
     dimensions: AnnotationPointerInput["mediaDimensions"],
@@ -612,15 +652,18 @@ export function createAnnotationEditingEngine(
     publishPreview(next);
   }
 
+  /** `activePoint` is the point `preview` places, or null when it places none. */
   function setPreview(
     preview: Detection,
     active: ActiveGesture,
+    activePoint: Point | null,
     pointerToCapture?: number,
   ) {
     if (gesture !== active) return;
     const next = installState({
       activeDetectionId: state.activeDetectionId,
       activeHandleId: state.activeHandleId,
+      activePoint,
       kind:
         state.kind === AnnotationGestureStateKind.Idle
           ? AnnotationGestureStateKind.Creating
@@ -725,6 +768,7 @@ function idleState(): AnnotationEditingState {
   return Object.freeze({
     activeDetectionId: null,
     activeHandleId: null,
+    activePoint: null,
     kind: AnnotationGestureStateKind.Idle,
     pointerId: null,
     preview: null,
