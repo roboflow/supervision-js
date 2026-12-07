@@ -571,6 +571,33 @@ the media. The renderer supplies `AnnotationPointerInput.mediaDimensions`; calle
 routing input directly can supply the same optional dimensions to enable these
 constraints, or omit them for unbounded geometry editing.
 
+Because of those constraints, the point a gesture places can lag behind the
+pointer or leave it. `engine.getState().activePoint` gives that point in media
+pixels, where the preview has it, so a host can follow it rather than the
+pointer, for example to magnify the pixels around it. While resizing, once the
+handle moves, it is the dragged polygon or polyline vertex (an inserted one
+too), keypoint, or corner of a box or oriented box: held at a box's minimum
+size, or past the opposite corner when the drag crosses it. For a box side, it
+is the moved side's point nearest the pointer, not the side's midpoint. While
+creating, it is the dragged corner of a new box, the end of a multi-click draft,
+or the last point of a freehand stroke. It is `null` while idle, while moving or
+rotating a whole shape, and before a pressed handle moves. The field is optional
+on `AnnotationEditingState`, so custom engines need not report it;
+`createAnnotationEditingEngine()` always does.
+
+```ts
+import { AnnotationGestureStateKind } from "supervision/editing";
+
+// `lens` is the host's own magnifier element.
+engine.subscribe(({ kind, activePoint }) => {
+  if (kind === AnnotationGestureStateKind.Resizing && activePoint) {
+    lens.show(session.renderer.mediaToScreen(activePoint));
+  } else {
+    lens.hide();
+  }
+});
+```
+
 Creation tools may provide `onRejected()` to handle a completed drag or
 freehand stroke that produced no committed detection. The engine calls it
 after returning to idle. Escape, tool changes, and explicit cancellation do
