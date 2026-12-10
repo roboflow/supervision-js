@@ -1,38 +1,52 @@
 #!/usr/bin/env node
 /**
- * Decides whether a published GitHub Release may publish its tag to npm. The
- * `publish` job of `.github/workflows/publish-npm.yml` runs it on the checked-out
- * tag before anything else; the procedure it serves is in
- * docs/internal/npm-release.md.
+ * Decides whether a run of `.github/workflows/publish-npm.yml` may publish to
+ * npm. The `publish` job runs it on the checked-out commit before anything
+ * else; the procedure it serves is in docs/internal/npm-release.md.
  *
- * The tag is the version. It refuses, each with one `::error::` line that says
- * what to do:
+ * The workflow publishes in two ways, and both pass through the same checks:
+ *
+ * - a published GitHub Release publishes its tag: the tag is the version, and
+ *   the release's pre-release checkbox selects `next`;
+ * - a manual run publishes the version `packages/web/package.json` carries at
+ *   the selected commit, as the tag `v<version>`, and its `dist_tag` input
+ *   selects `next`. A `latest` run creates that tag and its GitHub Release
+ *   after npm accepts the version.
+ *
+ * It refuses, each with one `::error::` line that says what to do in that
+ * mode:
  *
  * - a tag that is not `v<major>.<minor>.<patch>`, with an optional prerelease
  *   and no build metadata;
- * - a pre-release checkbox that disagrees with the version;
- * - a stable tag on a commit that is not on `main`, or a prerelease tag on a
+ * - a pre-release checkbox, or a `dist_tag`, that disagrees with the version;
+ * - in a manual run, a tag `v<version>` that already exists on another commit,
+ *   since the run could publish but never tag it;
+ * - a stable version on a commit that is not on `main`, or a prerelease on a
  *   commit on neither `main` nor a `release/*` branch;
+ * - in a manual run, a version other than the manifest's;
  * - a tag whose major.minor is not the one `packages/web/package.json` carries
- *   at the tagged commit, since a minor or major release needs its own pull
- *   request first;
+ *   at the commit, since a minor or major release needs its own pull request
+ *   first;
  * - a version npm already has;
  * - a stable version that is not newer than npm's `latest`.
  *
  * Otherwise it writes `version` and `dist_tag` (`latest`, or `next` for a
  * prerelease) to the step outputs.
  *
- * In Actions it reads `RELEASE_TAG` and `RELEASE_PRERELEASE` from the
- * environment and checks the commit the checkout holds. Outside Actions run it
- * with `--dry-run`: it reads git and npm the same way, prints what it would
- * write, and writes nothing.
+ * In Actions it reads `RELEASE_EVENT` (`release` or `workflow_dispatch`),
+ * `RELEASE_TAG` and `RELEASE_PRERELEASE` from the environment and checks the
+ * commit the checkout holds. Outside Actions run it with `--dry-run`: it reads
+ * git and npm the same way, prints what it would write, and writes nothing.
  *
  *   --dry-run --tag <tag> [--prerelease] [--sha <commit>]
  *             [--assume-unpublished <version>]
+ *   --dry-run --manual [--dist-tag latest|next] [--sha <commit>]
+ *             [--assume-unpublished <version>]
  *
  * `--sha` defaults to the commit the tag points at, or HEAD when the tag does
- * not exist yet. `--assume-unpublished` treats a version as absent from npm,
- * to show what a release of it would do.
+ * not exist yet; with `--manual` it defaults to HEAD, and the version comes
+ * from the manifest there. `--assume-unpublished` treats a version as absent
+ * from npm, to show what publishing it would do.
  */
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -134,30 +148,67 @@ export function assumeUnpublished(registry, versions) {
 }
 
 /**
- * Decides whether the release `tag`, published with the pre-release checkbox
- * `prerelease` on commit `sha`, may publish to npm. `io` reads git and npm;
- * see `defaultIo` for its methods.
+ * Parses the tag a manual run derived from the manifest, with a refusal that
+ * points at the manifest rather than at a release.
  */
-export async function checkRelease({ tag, prerelease, sha }, io) {
-  const parsed = parseReleaseTag(tag);
-  const { version, major, minor } = parsed;
+function parseManualTag(tag, short) {
+  try {
+    return parseReleaseTag(tag);
+  } catch (error) {
+    if (!(error instanceof ReleaseTagError)) throw error;
+    throw new ReleaseTagError(
+      `This run publishes the version in ${MANIFEST_PATH} at ${short} as the tag "${tag}", which is not v<major>.<minor>.<patch> with an optional -prerelease and no +build metadata. Fix the version in a pull request, then run the workflow again.`,
+    );
+  }
+}
+
+/**
+ * Decides whether `tag`, on commit `sha`, may publish to npm. For a published
+ * GitHub Release, `tag` is its tag and `prerelease` its pre-release checkbox.
+ * For a manual run (`manual`), `tag` is `v` and the version the manifest
+ * carries at `sha`, and `prerelease` says the run selected `next`. `io` reads
+ * git and npm; see `defaultIo` for its methods.
+ */
+export async function checkRelease(
+  { tag, prerelease, sha, manual = false },
+  io,
+) {
   const short = sha.slice(0, 7);
+  const parsed = manual ? parseManualTag(tag, short) : parseReleaseTag(tag);
+  const { version, major, minor } = parsed;
 
   if (prerelease && !parsed.prerelease) {
     throw new ReleaseTagError(
-      `${tag} is marked as a pre-release but its version has no -prerelease part. Delete this release and publish it again: untick "Set as a pre-release" to publish to latest, or tag a prerelease such as ${tag}-rc.1 to publish to next.`,
+      manual
+        ? `${MANIFEST_PATH} at ${short} is ${version}, a stable version, but this run selected next. Run the workflow again with latest, or set a prerelease version such as X.Y.Z-next.0 in a pull request to publish to next.`
+        : `${tag} is marked as a pre-release but its version has no -prerelease part. Delete this release and publish it again: untick "Set as a pre-release" to publish to latest, or tag a prerelease such as ${tag}-rc.1 to publish to next.`,
     );
   }
   if (!prerelease && parsed.prerelease) {
     throw new ReleaseTagError(
-      `${tag} is a prerelease version but the release is not marked as a pre-release. Delete this release and publish it again with "Set as a pre-release" ticked, so it goes to next and leaves latest alone.`,
+      manual
+        ? `${MANIFEST_PATH} at ${short} is ${version}, a prerelease version, but this run selected latest. Run the workflow again with next, so latest is left alone.`
+        : `${tag} is a prerelease version but the release is not marked as a pre-release. Delete this release and publish it again with "Set as a pre-release" ticked, so it goes to next and leaves latest alone.`,
     );
+  }
+
+  // A manual run tags the commit only after npm accepts the version, so a tag
+  // already on another commit would leave that version without its release.
+  if (manual) {
+    const tagged = await io.tagCommit(tag);
+    if (tagged && tagged !== sha) {
+      throw new ReleaseTagError(
+        `${tag} already points at ${tagged.slice(0, 7)}, not at ${short}, and a release tag never moves, so this run could publish ${version} but never tag it. A GitHub release has likely used this version already: check npm view ${PACKAGE_NAME} dist-tags, then set a version above npm's latest in a pull request and run the workflow again, or publish a GitHub release for that version instead.`,
+      );
+    }
   }
 
   const branches = await io.branchesContaining(sha);
   if (!prerelease && !branches.includes("main")) {
     throw new ReleaseTagError(
-      `${tag} points at ${short}, which is not on main. A stable release is tagged on main: delete this release and its tag, then release again from main.`,
+      manual
+        ? `This run is at ${short}, which is not on main, and only main publishes to latest. Run the workflow from main.`
+        : `${tag} points at ${short}, which is not on main. A stable release is tagged on main: delete this release and its tag, then release again from main.`,
     );
   }
   if (
@@ -167,11 +218,18 @@ export async function checkRelease({ tag, prerelease, sha }, io) {
     )
   ) {
     throw new ReleaseTagError(
-      `${tag} points at ${short}, which is on neither main nor a release/* branch. Push the commit to a release/* branch, delete this release and its tag, then release again from that branch.`,
+      manual
+        ? `This run is at ${short}, which is on neither main nor a release/* branch. Push the commit to a release/* branch and run the workflow from there with next.`
+        : `${tag} points at ${short}, which is on neither main nor a release/* branch. Push the commit to a release/* branch, delete this release and its tag, then release again from that branch.`,
     );
   }
 
   const manifest = parseVersion(await io.manifestVersion(sha));
+  if (manual && manifest.version !== version) {
+    throw new ReleaseTagError(
+      `This run was asked to publish ${version}, but ${MANIFEST_PATH} at ${short} is ${manifest.version}. A manual run publishes the manifest's version as it is, so the workflow has to pass v${manifest.version} as RELEASE_TAG.`,
+    );
+  }
   if (manifest.major !== major || manifest.minor !== minor) {
     throw new ReleaseTagError(
       `${tag} is a ${major}.${minor} release but ${MANIFEST_PATH} at ${short} is ${manifest.version}. A minor or major release first needs its pull request with the migration guide, the docs version line and the manifest at ${major}.${minor}.0: merge it, delete this release and its tag, then release again.`,
@@ -181,7 +239,9 @@ export async function checkRelease({ tag, prerelease, sha }, io) {
   const registry = await io.registry();
   if (registry.versions.has(version)) {
     throw new ReleaseTagError(
-      `${PACKAGE_NAME} ${version} is already on npm, and npm versions are immutable. Keep this tag where it is and release a new version; if an earlier attempt of this run uploaded it, check npm view ${PACKAGE_NAME} dist-tags instead of publishing again.`,
+      manual
+        ? `${PACKAGE_NAME} ${version} is already on npm, and npm versions are immutable. If a GitHub release or an earlier attempt of this run published it, see Recovery in docs/internal/npm-release.md instead of publishing again. To publish a new version, set one above npm's latest in a pull request and run the workflow again, or publish a GitHub release for it.`
+        : `${PACKAGE_NAME} ${version} is already on npm, and npm versions are immutable. If a manual run of this workflow or an earlier attempt of this one published it, check npm view ${PACKAGE_NAME} dist-tags instead of publishing again; otherwise keep this tag where it is and release a new version.`,
     );
   }
   if (
@@ -190,7 +250,9 @@ export async function checkRelease({ tag, prerelease, sha }, io) {
     compareVersions(version, registry.latest) <= 0
   ) {
     throw new ReleaseTagError(
-      `${tag} is not newer than ${registry.latest}, npm's latest, and latest never moves backwards. Delete this release and its tag, then release a version above ${registry.latest}.`,
+      manual
+        ? `${version}, the version in ${MANIFEST_PATH} at ${short}, is not newer than ${registry.latest}, npm's latest, and latest never moves backwards. GitHub releases may have published past the manifest: set it above ${registry.latest} in a pull request and run the workflow again, or publish a GitHub release tagged above ${registry.latest} instead.`
+        : `${tag} is not newer than ${registry.latest}, npm's latest, and latest never moves backwards. Delete this release and its tag, then release a version above ${registry.latest}.`,
     );
   }
 
@@ -198,7 +260,9 @@ export async function checkRelease({ tag, prerelease, sha }, io) {
   return {
     version,
     distTag,
-    summary: `Publishing ${PACKAGE_NAME} ${version} to npm \`${distTag}\` from ${tag} (${short}).`,
+    summary: manual
+      ? `Publishing ${PACKAGE_NAME} ${version} to npm \`${distTag}\` from ${MANIFEST_PATH} at ${short}${prerelease ? "" : `, then tagging it ${tag} with a GitHub release`}.`
+      : `Publishing ${PACKAGE_NAME} ${version} to npm \`${distTag}\` from ${tag} (${short}).`,
   };
 }
 
@@ -232,7 +296,13 @@ function commitOf(ref) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-/** Reads branches and the manifest through git, and the registry through npm. */
+/** The version the browser manifest carries at a commit. */
+function manifestVersionAt(sha) {
+  return JSON.parse(runOrFail("git", ["show", `${sha}:${MANIFEST_PATH}`]))
+    .version;
+}
+
+/** Reads branches, tags and the manifest through git, and the registry through npm. */
 export function defaultIo() {
   return {
     async branchesContaining(sha) {
@@ -255,8 +325,12 @@ export function defaultIo() {
     },
 
     async manifestVersion(sha) {
-      return JSON.parse(runOrFail("git", ["show", `${sha}:${MANIFEST_PATH}`]))
-        .version;
+      return manifestVersionAt(sha);
+    },
+
+    /** The commit a tag points at, or null when the tag does not exist. */
+    async tagCommit(tag) {
+      return commitOf(`refs/tags/${tag}`);
     },
 
     async registry() {
@@ -287,6 +361,8 @@ function readArgs(argv) {
       "dry-run": { type: "boolean", default: false },
       tag: { type: "string" },
       prerelease: { type: "boolean" },
+      manual: { type: "boolean", default: false },
+      "dist-tag": { type: "string" },
       sha: { type: "string" },
       "assume-unpublished": { type: "string", multiple: true, default: [] },
     },
@@ -295,6 +371,8 @@ function readArgs(argv) {
     dryRun: values["dry-run"],
     tag: values.tag,
     prerelease: values.prerelease,
+    manual: values.manual,
+    distTag: values["dist-tag"],
     sha: values.sha,
     assumeUnpublished: values["assume-unpublished"],
   };
@@ -308,25 +386,53 @@ function readPrereleaseFlag(value) {
   );
 }
 
+/** Whether the workflow event is a manual run rather than a published release. */
+function readManualEvent(value) {
+  if (value === "release") return false;
+  if (value === "workflow_dispatch") return true;
+  throw new ReleaseTagError(
+    `RELEASE_EVENT must be release or workflow_dispatch, not "${value ?? ""}".`,
+  );
+}
+
 /** The release to check, from the environment in Actions or flags in a dry run. */
 function readRelease(flags, env) {
   if (!flags.dryRun) {
     if (
       flags.tag !== undefined ||
       flags.prerelease !== undefined ||
+      flags.manual ||
+      flags.distTag !== undefined ||
       flags.sha !== undefined ||
       flags.assumeUnpublished.length > 0
     ) {
       throw new ReleaseTagError(
-        "--tag, --prerelease, --sha and --assume-unpublished need --dry-run.",
+        "--tag, --prerelease, --manual, --dist-tag, --sha and --assume-unpublished need --dry-run.",
       );
     }
     if (env.GITHUB_ACTIONS !== "true") {
       throw new ReleaseTagError(
-        "Outside GitHub Actions run it with --dry-run and --tag.",
+        "Outside GitHub Actions run it with --dry-run and --tag, or --dry-run and --manual.",
       );
     }
+    const manual = readManualEvent(env.RELEASE_EVENT);
     const tag = env.RELEASE_TAG ?? "";
+    if (manual) {
+      // The tag usually does not exist yet; checkRelease reads the manifest
+      // and refuses a tag that exists elsewhere.
+      const sha = commitOf("HEAD");
+      if (!sha || sha !== env.GITHUB_SHA) {
+        throw new ReleaseTagError(
+          `The checkout is at ${sha?.slice(0, 7)} but this run was started on ${env.GITHUB_SHA?.slice(0, 7)}; the workflow has to check out github.sha.`,
+        );
+      }
+      return {
+        tag,
+        prerelease: readPrereleaseFlag(env.RELEASE_PRERELEASE),
+        sha,
+        manual,
+      };
+    }
     parseReleaseTag(tag);
     const sha = commitOf("HEAD");
     const tagged = commitOf(`refs/tags/${tag}`);
@@ -342,8 +448,38 @@ function readRelease(flags, env) {
     };
   }
 
+  if (flags.manual) {
+    if (flags.tag !== undefined || flags.prerelease !== undefined) {
+      throw new ReleaseTagError(
+        `--manual reads the version from ${MANIFEST_PATH} at --sha; select next with --dist-tag next rather than --tag or --prerelease.`,
+      );
+    }
+    const distTag = flags.distTag ?? "latest";
+    if (distTag !== "latest" && distTag !== "next") {
+      throw new ReleaseTagError(
+        `--dist-tag is latest or next, not "${distTag}".`,
+      );
+    }
+    const sha = commitOf(flags.sha ?? "HEAD");
+    if (!sha) {
+      throw new ReleaseTagError(`--sha ${flags.sha} names no commit.`);
+    }
+    return {
+      tag: `v${manifestVersionAt(sha)}`,
+      prerelease: distTag === "next",
+      sha,
+      manual: true,
+    };
+  }
+  if (flags.distTag !== undefined) {
+    throw new ReleaseTagError(
+      "--dist-tag needs --manual; a release dry run takes --prerelease instead.",
+    );
+  }
   if (!flags.tag) {
-    throw new ReleaseTagError("A dry run needs --tag, such as --tag vX.Y.Z.");
+    throw new ReleaseTagError(
+      "A dry run needs --tag, such as --tag vX.Y.Z, or --manual.",
+    );
   }
   parseReleaseTag(flags.tag);
   const tagged = commitOf(`refs/tags/${flags.tag}`);
