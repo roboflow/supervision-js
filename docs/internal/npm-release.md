@@ -21,34 +21,59 @@ generated file:
 artifacts/supervision-<version>.tgz
 ```
 
-Publishing a GitHub Release runs `.github/workflows/publish-npm.yml`, which
-recreates and independently validates that artifact before publishing it. The
-release tag is the version: the release `v<version>` publishes `<version>`. A
-release marked as a pre-release publishes to the `next` dist-tag. Any other
-release publishes to `latest`, the version `npm install supervision` resolves.
-Promoting a pre-release to a full release later does not publish again.
-GitHub runs the workflow as it is at the tagged commit, so a tag on a commit
-from before this workflow existed publishes nothing.
+`.github/workflows/publish-npm.yml` recreates and independently validates that
+artifact before publishing it. It runs in two ways, and both pass the same
+checks:
 
-The GitHub Release is the canonical GitHub record of a version, and npm is the
-canonical installation source. The private workspaces have no version of their
-own that anyone can install.
+- **From a GitHub Release.** Publishing a release publishes its tag: the
+  release `v<version>` publishes `<version>`. A release marked as a pre-release
+  publishes to the `next` dist-tag. Any other release publishes to `latest`, the
+  version `npm install supervision` resolves. Promoting a pre-release to a full
+  release later does not publish again. GitHub runs the workflow as it is at the
+  tagged commit, so a tag on a commit from before this workflow existed
+  publishes nothing.
+- **From a manual run.** Running **Publish npm package** by hand publishes the
+  version `packages/web/package.json` carries at the commit the run starts on,
+  to the dist-tag the run selects: `latest` from `main`, or `next` from `main`
+  or a `release/*` branch. After npm accepts a `latest` version, the run creates
+  the annotated tag `v<version>` on that commit and its GitHub Release with
+  generated notes. It creates them with `GITHUB_TOKEN`, and GitHub starts no
+  workflow run for a release `GITHUB_TOKEN` creates, so that release does not
+  publish a second time.
 
-## The Version Comes From The Tag
+Either way the GitHub Release is the canonical GitHub record of a version, and
+npm is the canonical installation source. The private workspaces have no
+version of their own that anyone can install.
 
-The published patch comes from the release tag, not from the manifest.
-`packages/web/package.json` on `main` carries the minor line: the next release
-has its major and minor, and its patch only records the last version someone
-set by hand. The workflow writes the tag's version into
+|                              | From a GitHub Release             | From a manual run                                          |
+| ---------------------------- | --------------------------------- | ---------------------------------------------------------- |
+| The version comes from       | the release tag                   | `packages/web/package.json`, set by a prepare pull request |
+| A patch needs a pull request | no                                | yes, the prepare pull request                              |
+| The tag and GitHub Release   | exist before the run              | created by the run, for `latest`                           |
+| Publishing to `next`         | a release marked as a pre-release | a run with `next`                                          |
+
+## Where The Version Comes From
+
+A GitHub Release takes the published version from its tag, not from the
+manifest. `packages/web/package.json` on `main` carries the minor line: the next
+release has its major and minor, and its patch only records the last version
+someone set by hand. The workflow writes the tag's version into
 `packages/web/package.json` and `package-lock.json` on the runner, after
 `npm run verify` has passed on the tagged commit as it is, and packs that.
-Nothing commits the stamped version back. A patch release therefore needs no
-pull request, and the manifest on `main` usually names an older patch than
-npm's `latest`.
+Nothing commits the stamped version back. A patch released this way therefore
+needs no pull request, and the manifest on `main` usually names an older patch
+than npm's `latest`.
 
-The docs keep only the minor line as well. The toolbar line in
-`docs/public/typedoc-icons.js` names the minor, such as `0.3`, and
-`npm run docs:check` ties it to the manifest's major and minor. Install
+A manual run publishes the manifest's version as it is, so a prepare pull
+request sets that version before the run. The same stamping step runs and
+changes nothing.
+
+The docs toolbar in `docs/public/typedoc-icons.js` names either the minor line,
+such as `0.3`, or the manifest's full version, as a prepare pull request may set
+it; `npm run docs:check` accepts either one, and nothing else. A manifest
+prerelease such as `X.Y.Z-next.N` also needs the toolbar's
+`packageReleaseStatus` set to `next preview`. Prefer the minor line: a full
+version goes stale as soon as a release publishes a later patch. Install
 guidance names no patch: `npm install supervision`, or a range such as
 `npm install supervision@^0.3.0` in a migration guide.
 
@@ -63,18 +88,24 @@ this ownership and security posture in place:
    `roboflow`, repository `supervision-js`, workflow `publish-npm.yml`, and
    environment `npm-publish` for the **npm publish** action.
 3. GitHub's `npm-publish` environment has no required reviewers and no
-   deployment policy, so publishing a release publishes to npm right away.
-   Anyone who can publish a release in this repository can publish to npm. To
-   require an approval, add required reviewers to the environment; to limit
-   who can create release tags, add a tag ruleset for `v*`. A deployment
-   policy added to the environment has to allow tags matching `v*`, because the
-   job runs on the release tag, not on a branch.
-4. The `publish` job has **Contents: read** and **id-token: write**. It writes
-   nothing to GitHub, because the release and its tag exist before it starts.
-   No personal access token, GitHub App, or GitHub secret is needed. Checkout
-   uses `persist-credentials: false`.
+   deployment policy, so publishing a release or starting a manual run
+   publishes to npm right away. Anyone who can publish a release or run a
+   workflow in this repository can publish to npm. For a two-person gate, add
+   required reviewers to the environment: every publish, whichever way it
+   starts, then waits for one of them to approve it. To limit who can create
+   release tags, add a tag ruleset for `v*`. A deployment policy added to the
+   environment has to allow tags matching `v*`, because a release's job runs
+   on its tag, and the `main` and `release/*` branches, where manual runs
+   start.
+4. The `publish` job has **Contents: read** and **id-token: write**, and writes
+   nothing to GitHub. Only a manual `latest` run has a second job,
+   `github-release`, which uses GitHub Actions' automatic `GITHUB_TOKEN` with
+   **Contents: write** to create the tag and the GitHub Release after npm
+   accepts the version; it has no OIDC token. No personal access token, GitHub
+   App, or GitHub secret is needed. Every checkout uses
+   `persist-credentials: false`.
 5. No long-lived npm write token is stored in GitHub. Publishing uses OIDC.
-6. The job runs on a GitHub-hosted runner, because npm attaches provenance only
+6. The jobs run on GitHub-hosted runners, because npm attaches provenance only
    to packages published from GitHub-hosted runners.
 
 If publishing access breaks, compare the trusted-publisher fields with the
@@ -98,7 +129,16 @@ experiments do not by themselves change the published version.
 
 ## Release Procedure
 
-### Patch
+Read npm's `latest` first, whichever way you publish:
+
+```sh
+npm view supervision dist-tags --json
+```
+
+A new stable version has to be above it, and it may be above the manifest on
+`main`, because releases publish patches the manifest never names.
+
+### Patch From A GitHub Release
 
 1. Merge everything meant for the release to `main`.
 2. On GitHub, open **Releases** and choose **Draft a new release**.
@@ -118,19 +158,13 @@ experiments do not by themselves change the published version.
    npm pack supervision@<version>
    ```
 
-### Minor Or Major
+### Patch From A Prepare Pull Request And A Manual Run
 
-A new minor or major needs a pull request first, because its tag is refused
-while the manifest on `main` is on another line.
-
-1. Open a pull request that:
-   - sets `packages/web/package.json` and `package-lock.json` to `X.Y.0`;
-     `npm version X.Y.0 --no-git-tag-version --workspace packages/web` sets
-     both;
-   - sets the docs version line in `docs/public/typedoc-icons.js` to `X.Y`;
-   - adds the release's migration guide to `docs/public/guides/`, as
-     `migrating-to-0.3.md` was for 0.3, with an install line that names the
-     new range, such as `npm install supervision@^X.Y.0`.
+1. Open a pull request that sets `packages/web/package.json` and
+   `package-lock.json` to `X.Y.Z`, above npm's `latest`;
+   `npm version X.Y.Z --no-git-tag-version --workspace packages/web` sets both.
+   Leave the docs toolbar on the minor line, or set it to `X.Y.Z` as earlier
+   releases did.
 2. Run the normal validation plus the clean-consumer artifact smoke test:
 
    ```sh
@@ -140,9 +174,41 @@ while the manifest on `main` is on another line.
    npm run package:publish:dry-run
    ```
 
-3. Merge it, then release `vX.Y.0` from `main` as in the patch procedure.
+3. Merge it to `main`.
+4. In GitHub Actions, run **Publish npm package** from `main` with `latest`.
+   The workflow checks the manifest's version as it would check the tag
+   `vX.Y.Z`, verifies, packs, smoke-tests, publishes the archive through npm
+   trusted publishing, and waits for `latest` to resolve to it. Its
+   `github-release` job then creates the annotated tag `vX.Y.Z` on the
+   published commit and the GitHub Release with generated notes.
+5. Verify npm as above, and confirm that the GitHub Release `vX.Y.Z` points at
+   the `main` commit the run published.
+
+### Minor Or Major
+
+A new minor or major needs a pull request first, whichever way publishes it: a
+release's tag is refused while the manifest on `main` is on another line, and a
+manual run publishes the manifest as it is.
+
+1. Open a pull request that:
+   - sets `packages/web/package.json` and `package-lock.json` to `X.Y.0`;
+     `npm version X.Y.0 --no-git-tag-version --workspace packages/web` sets
+     both;
+   - sets the docs version line in `docs/public/typedoc-icons.js` to `X.Y`;
+   - adds the release's migration guide to `docs/public/guides/`, as
+     `migrating-to-0.3.md` was for 0.3, with an install line that names the
+     new range, such as `npm install supervision@^X.Y.0`.
+2. Run the validation commands above.
+3. Merge it, then either release `vX.Y.0` from `main` as in the GitHub Release
+   procedure, or run **Publish npm package** from `main` with `latest`. Do one
+   of the two: the other is then refused, because npm has the version.
 
 ### Prerelease
+
+Prereleases go to `next` and leave `latest` alone. npm versions are immutable,
+so each later prerelease needs a new version; `next` moves to the newest one.
+
+From a GitHub Release:
 
 1. Pick the branch: `main`, or a `release/*` branch when an integration needs
    to consume an unmerged commit. Its manifest has to be on the tag's minor
@@ -150,63 +216,123 @@ while the manifest on `main` is on another line.
    manifest is already at `X.Y.0`.
 2. Draft a new release with the new tag `vX.Y.Z-rc.N`, that branch as the
    target, and **Set as a pre-release** ticked.
-3. Choose **Publish release**. The workflow publishes to `next` and leaves
-   `latest` alone. npm versions are immutable, so each later prerelease needs a
-   new tag, such as `vX.Y.Z-rc.2` after `vX.Y.Z-rc.1`; `next` moves to the
-   newest one.
+3. Choose **Publish release**. The workflow publishes to `next`.
 
 Promoting a pre-release to a full release does not publish it to `latest`. Once
 the commit is on `main`, release `vX.Y.Z` as a patch instead.
 
+From a manual run:
+
+1. On a `release/*` branch, set `packages/web/package.json` and
+   `package-lock.json` to a unique prerelease such as `X.Y.Z-next.0`, and set
+   the toolbar's `packageReleaseStatus` to `next preview`.
+2. Run **Publish npm package** from that branch with `next`. A `next` run
+   creates no tag and no GitHub Release.
+
+A release branch can never publish `latest`: the workflow skips a manual
+`latest` run from anywhere but `main`.
+
+## When The Two Ways Mix
+
+Both ways publish through the same checks and the same concurrency group, so
+one publish runs at a time and a second publish of the same version stops at
+the check. These are the cases to expect:
+
+- **The manifest lags behind releases.** Releases leave the manifest alone, so
+  `main` can still say 0.3.6 while releases have published 0.3.7 and 0.3.8. A
+  prepare pull request that sets 0.3.7 then fails its manual run: the tag
+  `v0.3.7` already exists on another commit, and npm already has the version.
+  A version that no release used but that is not above npm's `latest` is
+  refused as well, because `latest` never moves backwards. Set the prepare
+  pull request to a version above npm's `latest` instead, 0.3.9 in this
+  example, or skip the pull request and publish a GitHub Release `v0.3.9`.
+- **A release publishes the version a prepare pull request set.** It works:
+  the stamp writes the tag's version, which is the manifest's. A manual run of
+  the same version afterwards is refused because npm has it, and there is
+  nothing left to do.
+- **A release is published for a version a manual run published.** A manual
+  run's own release starts no workflow run. A release for the same version
+  created by hand, as Recovery describes for a manual run whose dist-tag step
+  went red, starts one, and that run stops at the check because npm already
+  has the version. The red run is expected; the release is valid.
+- **A manual run starts from another branch, or with `latest` from a
+  `release/*` branch.** The `publish` job is skipped and nothing is published.
+
 ## What The Workflow Refuses
 
-Before the dependencies install, `tools/release-tag.mjs` checks the release.
+Before the dependencies install, `tools/release-tag.mjs` checks the version.
 It stops the run with one error line that says what to do when:
 
 - the tag is not `v<major>.<minor>.<patch>`, with an optional `-<prerelease>`
-  part and no `+build` metadata;
-- **Set as a pre-release** disagrees with the tag: a pre-release needs a `-`
-  part, and a tag with one needs the box ticked;
-- a stable tag is on a commit that is not on `main`, or a prerelease tag is on
-  a commit on neither `main` nor a `release/*` branch;
+  part and no `+build` metadata; for a manual run the tag is `v` and the
+  manifest's version;
+- **Set as a pre-release**, or a manual run's dist-tag, disagrees with the
+  version: a pre-release or `next` needs a `-` part, and a version with one
+  needs the box ticked or `next`;
+- a manual run's tag `v<version>` already exists on another commit, since the
+  run could publish the version but never tag it;
+- a stable version is on a commit that is not on `main`, or a prerelease on a
+  commit on neither `main` nor a `release/*` branch;
 - the tag's major and minor differ from `packages/web/package.json` at the
-  tagged commit;
+  commit;
 - npm already has the version;
 - a stable version is not newer than npm's `latest`, so `latest` never moves
   backwards.
 
-To see what a tag would do before publishing it, run the same check locally.
-It reads git and npm and writes nothing:
+To see what a release or a manual run would do before starting it, run the
+same check locally. It reads git and npm and writes nothing:
 
 ```sh
 git fetch origin --tags
 node tools/release-tag.mjs --dry-run --tag vX.Y.Z --sha origin/main
 node tools/release-tag.mjs --dry-run --tag vX.Y.Z-rc.N --prerelease --sha origin/release/X.Y
+node tools/release-tag.mjs --dry-run --manual --sha origin/main
+node tools/release-tag.mjs --dry-run --manual --dist-tag next --sha origin/release/X.Y
 ```
 
-`--sha` defaults to the commit an existing tag points at, or to `HEAD`.
+`--sha` defaults to the commit an existing tag points at, or to `HEAD`; with
+`--manual` it defaults to `HEAD`, and the version is the manifest's there.
 `--assume-unpublished <version>` treats a version as absent from npm.
 
 ## Recovery
 
-A refused release published nothing. Delete it and its tag, unless npm already
-has that version, and publish it again correctly:
+A refused run published nothing.
+
+For a refused release, delete it and its tag, unless npm already has that
+version, and publish it again correctly:
 
 ```sh
 gh release delete vX.Y.Z --cleanup-tag --yes
 ```
 
+For a refused manual run, fix what the error names, usually the version in a
+new prepare pull request, and run the workflow again. No tag or release exists
+yet.
+
 If a run fails for a reason that needs no code change, such as the registry or
 the runner, use **Re-run failed jobs** on that run.
 
-If publishing failed before the upload and needs a code fix, delete the release
-and its tag, merge the fix to `main`, and release the same version again from
-the new commit. npm never had that version, so the tag name is free.
+If publishing failed before the upload and needs a code fix, merge the fix to
+`main` and publish the same version again from the new commit: npm never had
+that version. For a release, delete the release and its tag first, then
+release again.
 
 Never move or reuse a tag npm already has. npm versions are immutable once
-published: if a published version is broken, release the next patch.
+published: if a published version is broken, publish the next patch.
 
 If the dist-tag step went red after npm accepted the upload (its last line says
 the version "IS published"), the version is out. Wait until
-`npm view supervision@<dist-tag> version` prints it; nothing else is needed. A
-re-run stops at the tag check, because npm already has the version.
+`npm view supervision@<dist-tag> version` prints it. A re-run stops at the
+check, because npm already has the version. After a manual `latest` run, the
+`github-release` job did not run either: create the tag and the GitHub Release
+on the published commit yourself. That release starts a workflow run that stops
+at the check, as described under "When The Two Ways Mix".
+
+```sh
+gh release create vX.Y.Z --target <published commit> --title "supervision vX.Y.Z" --generate-notes
+```
+
+If npm accepted the version but only the `github-release` job failed, use
+**Re-run failed jobs** on that run. The publish job is not repeated, and the
+release job uses the run's original commit. Do not start a new manual run for
+the same version.
