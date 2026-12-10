@@ -568,6 +568,7 @@ export function createPixiMaskLayer(options: {
       if (
         !coverage ||
         !visibleMaskFrameKey ||
+        heldFrameKey !== null ||
         detectionFrameTime !== visibleMaskMediaTime
       ) {
         return null;
@@ -760,6 +761,9 @@ export function createPixiMaskLayer(options: {
     )
       return false;
     heldFrameKey = key;
+    // Region coverage is cut from each detection's own mask, which the held
+    // paint does not check, so it goes as it does when nothing is held.
+    destroyRegionMaskTextures(key);
     return true;
   }
 
@@ -808,8 +812,9 @@ export function createPixiMaskLayer(options: {
       activeIdMaskFrame = null;
       activeRgbaMaskFrame = null;
       destroyTexture(heldFrameKey!);
-      haloRenderer?.hide();
     }
+    // The halo is resolved from the frame on screen, which may have changed.
+    refreshHalo();
     return true;
   }
 

@@ -11,6 +11,7 @@ import {
   BaseMaskStyle,
   encodeBinaryMask,
   type Detection,
+  type MaskHaloStyle,
 } from "supervision-js-core";
 
 const preparedWindow = vi.hoisted(() => ({
@@ -1066,12 +1067,16 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
       mask: detection.mask!,
     }));
 
-  function orderedLayer() {
+  function orderedLayer(maskHaloStyle?: MaskHaloStyle) {
     const container = new FakeContainer();
     const onPreparedWindowChange = vi.fn();
     const onTextureEvicted = vi.fn();
     const layer = createPixiMaskLayer({
+      BlurFilter: class {
+        strength = 0;
+      },
       BufferImageSource: FakeBufferImageSource as never,
+      Container: FakeContainer as never,
       ImageSource: FakeImageSource as never,
       Mesh: FakeMesh as never,
       MeshGeometry: FakeMeshGeometry as never,
@@ -1083,20 +1088,28 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
       } as never,
       Sprite: FakeSprite as never,
       Texture: FakeTexture as never,
+      Rectangle: class {},
       UniformGroup: FakeUniformGroup as never,
-      detectionTimeline: {} as never,
+      detectionTimeline: {
+        selectFrame: () => preparedWindow.frame?.detectionFrame,
+      } as never,
       keepFrameWhilePrepared: true,
+      maskHaloStyle,
       maskStyle: new BaseMaskStyle(),
       onPreparedWindowChange,
       onTextureEvicted,
       orderedContainer: container as never,
     });
-    layer.createSprite({ height: 16, width: 16 });
+    const display = layer.createSprite({
+      height: 16,
+      width: 16,
+    }) as unknown as FakeContainer;
     const drawn = () =>
       (container.children as FakeMesh[]).filter((mesh) => mesh.visible);
 
     return {
       drawn,
+      halo: display.children[0] as { visible?: boolean },
       layer,
       onPreparedWindowChange,
       onTextureEvicted,
@@ -1115,7 +1128,7 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
         preparedWindow.options?.onMaskFrameEvicted?.("mask-frame");
         layer.drawFrame(0.1);
       },
-      show(detections: Detection[]) {
+      show(detections: Detection[], regionCoverage?: unknown) {
         preparedWindow.frame = {
           detectionFrame: { detections, mediaTime: 0.1 },
           key: "mask-frame",
@@ -1125,6 +1138,7 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
             packedMaskCoverage: createPackedMaskCoverageEntries(
               instructionsOf(detections),
             ),
+            regionMaskCoverage: regionCoverage,
           },
           maskStatus: "prepared",
         };
@@ -1231,6 +1245,49 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
       true,
     );
     expect(masks.layer.getDrawnState().drawnFrameTime).toBeNull();
+  });
+
+  it("paints the halo from the frame on screen while masks are held", () => {
+    const masks = orderedLayer({
+      resolve: (detection) =>
+        detection.className === "old"
+          ? { alpha: 1, color: 0xff0000, spread: 4 }
+          : undefined,
+    });
+    const [a, b] = twoMasks();
+    masks.show([{ ...a!, className: "old" }, b!]);
+    expect(masks.halo.visible).toBe(true);
+
+    masks.prepareAgain([{ ...a!, className: "new" }, b!]);
+
+    expect(masks.drawn()).toHaveLength(2);
+    expect(masks.halo.visible).toBe(false);
+  });
+
+  it("lets region coverage go while masks are held", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        getContext: () => ({ putImageData() {} }),
+        height: 0,
+        width: 0,
+      }),
+    });
+    vi.stubGlobal("ImageData", FakeImageData);
+    try {
+      const masks = orderedLayer();
+      masks.show(twoMasks(), regionMaskCoverage());
+      const coverage = masks.layer.getActiveRegionMaskCoverage(0.1)!;
+      const texture = coverage.getTexture(coverage.frame.entries[0]!);
+
+      masks.prepareAgain(twoMasks());
+
+      expect(masks.drawn()).toHaveLength(2);
+      expect(masks.layer.getActiveIdMaskFrameTexture(0.1)).not.toBeNull();
+      expect(masks.layer.getActiveRegionMaskCoverage(0.1)).toBeNull();
+      expect(masks.onTextureEvicted).toHaveBeenCalledWith(texture);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("takes the held masks off and says so when no cook is owed any more", () => {
@@ -1419,6 +1476,14 @@ class FakeTexture {
   }
 
   destroy() {}
+}
+
+class FakeImageData {
+  constructor(
+    readonly data: Uint8ClampedArray,
+    readonly width: number,
+    readonly height: number,
+  ) {}
 }
 
 class FakeSprite {
