@@ -2,7 +2,7 @@
 
 (function () {
   const packageName = "supervision";
-  const packageVersion = "0.3.6";
+  const packageVersion = "0.3";
   const packageReleaseStatus = "";
   const kindIconMap = {
     Accessor: "A",

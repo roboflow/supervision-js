@@ -132,6 +132,7 @@ intentionally points at the private core package through `file:../core`. The
 assembled archive is the only form of that package which may be published.
 
 See [npm-release.md](npm-release.md) for release ownership, trusted-publisher
-configuration, stable and preview tags, and the protected manual workflow. Use
-`npm run package:publish:dry-run` to recreate the artifact and validate the
-exact local archive argument that npm will receive, without publishing it.
+configuration, stable and preview tags, and the workflow that publishing a
+GitHub Release runs. Use `npm run package:publish:dry-run` to recreate the
+artifact and validate the exact local archive argument that npm will receive,
+without publishing it.
