@@ -926,6 +926,136 @@ describe("viewport overlays on a still image", () => {
   );
 });
 
+describe("name tags and interaction.filter on a still image", () => {
+  /** Two detections whose name tags are drawn at the same place, boxes apart. */
+  async function overlappingLabels(
+    options: {
+      readonly filter?: (detection: Detection) => boolean;
+      readonly boxUnderLabels?: boolean;
+    } = {},
+  ) {
+    const { createStaticImageMediaSource } =
+      await import("#media/static-image-media-source");
+    const presses: { id: string | null; target: string | null }[] = [];
+    const renderer = await createRenderer(false, false, {
+      source: createStaticImageMediaSource({
+        draw: vi.fn(),
+        height: 480,
+        width: 640,
+      }),
+      src: undefined,
+      detectionFrames: [
+        {
+          mediaTime: 0,
+          detections: [
+            ...(options.boxUnderLabels
+              ? [
+                  {
+                    id: "box",
+                    rect: { x: 110, y: 108, width: 100, height: 60 },
+                  },
+                ]
+              : []),
+            { id: "lower", rect: { x: 50, y: 300, width: 10, height: 10 } },
+            { id: "upper", rect: { x: 300, y: 300, width: 10, height: 10 } },
+          ],
+        },
+      ],
+      maskStyle: null,
+      boxStyle: null,
+      labelStyle: {
+        resolve: (detection) =>
+          detection.id === "box"
+            ? undefined
+            : {
+                rect: detection.rect!,
+                text: "label",
+                textStyle: { alpha: 1, color: 0xffffff, fontSize: 14 },
+                layout: () => ({ x: 100, y: 100 }),
+              },
+      } satisfies LabelStyle,
+      interaction: {
+        filter: options.filter,
+        onPointerPress: ({
+          pick,
+        }: {
+          pick: { detection: Detection; target: string } | null;
+        }) => {
+          presses.push({
+            id: (pick?.detection.id as string | undefined) ?? null,
+            target: pick?.target ?? null,
+          });
+          return "handled" as const;
+        },
+      },
+    });
+    const lower = renderer.getDetectionLabelBounds("lower")!;
+    expect(renderer.getDetectionLabelBounds("upper")).toEqual(lower);
+    const point = renderer.screenToMedia({
+      x: lower.x + lower.width / 2,
+      y: lower.y + lower.height / 2,
+    });
+    const send = (type: "pointerdown" | "pointerup") => {
+      const handler = pixiMock.containerInstances
+        .flatMap((container) => container.on.mock.calls)
+        .find(([name]) => name === type)?.[1];
+      expect(handler).toBeTypeOf("function");
+      handler({
+        button: 0,
+        buttons: type === "pointerdown" ? 1 : 0,
+        getLocalPosition: () => point,
+        pointerId: 1,
+        timeStamp: 0,
+      });
+    };
+    return {
+      renderer,
+      press() {
+        send("pointerdown");
+        send("pointerup");
+        return presses.at(-1);
+      },
+    };
+  }
+
+  it("answers with the top name tag when no filter is set", async () => {
+    const { renderer, press } = await overlappingLabels();
+    try {
+      expect(press()).toEqual({ id: "upper", target: "label" });
+    } finally {
+      renderer.destroy();
+    }
+  });
+
+  it("lets the name tag beneath answer when the filter rejects the top one", async () => {
+    let rejected: string[] = [];
+    const { renderer, press } = await overlappingLabels({
+      filter: (detection) => !rejected.includes(detection.id as string),
+    });
+    try {
+      expect(press()).toEqual({ id: "upper", target: "label" });
+      rejected = ["upper"];
+      expect(press()).toEqual({ id: "lower", target: "label" });
+      rejected = ["upper", "lower"];
+      expect(press()).toEqual({ id: null, target: null });
+    } finally {
+      renderer.destroy();
+    }
+  });
+
+  it("falls through rejected name tags to the box beneath", async () => {
+    const { renderer, press } = await overlappingLabels({
+      boxUnderLabels: true,
+      filter: (detection) => detection.id === "box",
+    });
+    try {
+      expect(press()).toEqual({ id: "box", target: "box" });
+    } finally {
+      renderer.destroy();
+    }
+  });
+});
+
 function createEditingEngineStub() {
   let currentState: AnnotationEditingState = {
     activeDetectionId: null,

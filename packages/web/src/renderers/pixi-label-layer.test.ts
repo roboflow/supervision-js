@@ -1043,6 +1043,36 @@ describe("pixi label layer", () => {
     expect(layer.pickDetectionAtPoint({ x: 100, y: 100 }, 1)).toBeNull();
   });
 
+  it("passes over the label hits a caller refuses, from the top down", () => {
+    const player = firstFrame.detections[0]!;
+    const layer = createPixiLabelLayer({
+      Container: FakeContainer as never,
+      Graphics: FakeGraphics as never,
+      Text: FakeText as never,
+      detectionTimeline: createTimeline([
+        {
+          ...firstFrame,
+          detections: [player, { ...player, id: "player-2" }],
+        },
+      ]),
+      labelStyle: createStableLabelStyle(),
+    });
+
+    layer.createContainer();
+    layer.drawFrame(1);
+    expect(layer.getDetectionLabelBounds("player-2")).toEqual(
+      layer.getDetectionLabelBounds("player-1"),
+    );
+
+    const point = { x: 11, y: 13 };
+    expect(layer.pickDetectionAtPoint(point, 1)?.detectionIndex).toBe(1);
+    expect(
+      layer.pickDetectionAtPoint(point, 1, (hit) => hit.detectionIndex !== 1)
+        ?.detectionIndex,
+    ).toBe(0);
+    expect(layer.pickDetectionAtPoint(point, 1, () => false)).toBeNull();
+  });
+
   it("lays out measured labels once per absolute move and picks the drawn position", () => {
     const style = createStableLabelStyle();
     const layout = vi.fn((bounds: { x: number; y: number }) => ({

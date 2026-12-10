@@ -836,8 +836,8 @@ export async function createPixiMediaScene(
           pickMaskDetectionAtPoint: (point, mediaTime, pickOptions) =>
             maskLayer?.pickDetectionAtPoint(point, mediaTime, pickOptions) ??
             null,
-          pickLabelDetectionAtPoint: (point, mediaTime) =>
-            labelLayer?.pickDetectionAtPoint(point, mediaTime) ?? null,
+          pickLabelDetectionAtPoint: (point, mediaTime, accept) =>
+            labelLayer?.pickDetectionAtPoint(point, mediaTime, accept) ?? null,
           releasePointer: (pointerId) => {
             if (rendererCanvas.hasPointerCapture?.(pointerId)) {
               rendererCanvas.releasePointerCapture?.(pointerId);
