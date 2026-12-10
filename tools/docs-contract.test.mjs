@@ -160,7 +160,7 @@ test("TypeDoc does not publish the private workspace version", async () => {
   assert.equal(config.includeVersion, false);
 });
 
-test("documentation toolbar mirrors the browser package manifest's minor line", async () => {
+test("documentation toolbar mirrors the browser package manifest's version or minor line", async () => {
   const packageJson = JSON.parse(
     await readFile(path.join(rootDir, "packages/web/package.json"), "utf8"),
   );
@@ -179,10 +179,13 @@ test("documentation toolbar mirrors the browser package manifest's minor line", 
   )?.[1];
 
   assert.equal(packageName, packageJson.name);
-  // The patch comes from the release tag, so the toolbar names only the line.
-  assert.equal(
-    packageVersion,
-    packageJson.version.split(".").slice(0, 2).join("."),
+  // A GitHub release takes its patch from the tag, so the toolbar may name
+  // only the line; a pull request that sets the version for a manual run may
+  // name the whole version.
+  const line = packageJson.version.split(".").slice(0, 2).join(".");
+  assert.ok(
+    packageVersion === line || packageVersion === packageJson.version,
+    `docs/public/typedoc-icons.js names ${packageVersion}; it has to be ${line} or ${packageJson.version}, from packages/web/package.json`,
   );
   assert.equal(
     packageReleaseStatus,
