@@ -60,12 +60,14 @@ Keep Pixi display objects, backend resources, drawing callbacks, and docs-only
 fixture augmentation out of the published package API; public
 `AnnotationRenderer` descriptors remain semantic configuration.
 
-The documentation toolbar displays the browser package version from
-`docs/public/typedoc-icons.js`. Update that value with
-`packages/web/package.json` in every browser package release; `npm run
-docs:check` rejects a mismatch. Public docs must show the version that is
-actually published as `latest`; the package manifest is canonical, while the
-toolbar value is a checked presentation mirror.
+The documentation toolbar displays the browser package's minor line, such as
+`v0.3`, from `docs/public/typedoc-icons.js`. It changes only in the pull request
+that moves `packages/web/package.json` to a new minor or major, and
+`npm run docs:check` rejects a toolbar line whose major and minor differ from
+the manifest. A patch release changes neither: the published patch comes from
+the release tag, so docs never name one. Install guidance uses
+`npm install supervision` or a range, never an exact patch. See
+[`npm-release.md`](npm-release.md).
 
 ## Project Direction
 
@@ -192,9 +194,10 @@ Run from the repository root:
 the repository; it needs the registry and is not part of `npm run verify`. See
 [`tarball-packaging.md`](tarball-packaging.md).
 
-The manual npm workflow publishes that generated tarball after environment
-approval; it never publishes `packages/web` directly. See
-[`npm-release.md`](npm-release.md) before running or modifying it.
+Publishing a GitHub Release runs the npm workflow, which publishes that
+generated tarball with the release tag as its version; it never publishes
+`packages/web` directly. See [`npm-release.md`](npm-release.md) before releasing
+or modifying it.
 
 `eval:demo` measures the running demo over the Chrome DevTools Protocol:
 painting while nothing moves, detection sync, transport latency, gesture stress,
