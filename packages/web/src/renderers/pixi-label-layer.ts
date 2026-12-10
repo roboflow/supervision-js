@@ -748,10 +748,12 @@ export function createPixiLabelLayer({
           !entriesByDetectionKey.get(
             detectionKey(detection, rect.detectionIndex),
           )?.label.visible ||
-          point.x < rect.x ||
-          point.x > rect.x + rect.width ||
-          point.y < rect.y ||
-          point.y > rect.y + rect.height
+          !(
+            point.x >= rect.x &&
+            point.x <= rect.x + rect.width &&
+            point.y >= rect.y &&
+            point.y <= rect.y + rect.height
+          )
         )
           continue;
         const pick = {
