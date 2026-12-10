@@ -2,7 +2,10 @@ import {
   createPixiOrderedMaskUnits,
   PACKED_MASK_UNIT_BACKING_BYTES,
 } from "./pixi-ordered-mask-units";
-import { pickPackedMaskAtPoint } from "./packed-mask-picker";
+import {
+  pickEncodedMaskAtPoint,
+  pickPackedMaskAtPoint,
+} from "./packed-mask-picker";
 import { createPixiMaskScreenStrokeRenderer } from "#renderers/pixi-mask-screen-stroke";
 import { resolveDisplayPixelRatio } from "#media/display-pixel-ratio";
 import {
@@ -11,6 +14,7 @@ import {
 } from "supervision-js-core";
 import {
   createPreparedRenderWindow,
+  PreparedRenderFrameMaskStatus,
   type PreparedMaskFrame,
   type PreparedRenderTimelineContext,
 } from "#render-preparation/prepared-render-window";
@@ -452,6 +456,26 @@ export function createPixiMaskLayer(options: {
     pickDetectionAtPoint(point, mediaTime, pickOptions = {}) {
       const preparedFrame = preparedRenderWindow.getFrame(mediaTime);
       const maskFrame = preparedFrame?.maskFrame;
+
+      // A frame cooked again after a change still has its masks. Answer from
+      // their runs what the packed coverage will answer once the cook lands,
+      // with the instructions that cook works from.
+      if (
+        options.orderedContainer &&
+        preparedFrame?.maskStatus === PreparedRenderFrameMaskStatus.Pending
+      ) {
+        const pending =
+          preparedRenderWindow.getPendingMaskInstructions(mediaTime);
+        return pending
+          ? pickEncodedMaskAtPoint(
+              pending.frame,
+              pending.instructions,
+              point,
+              { height: mediaHeight, width: mediaWidth },
+              pickOptions,
+            )
+          : null;
+      }
 
       if (!preparedFrame || !maskFrame) {
         return null;

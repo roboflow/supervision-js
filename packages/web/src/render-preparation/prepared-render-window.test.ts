@@ -1626,6 +1626,11 @@ describe("prepared render window", () => {
           stopBelowSeconds: 0,
         }),
       ).rejects.toThrow("worker crashed");
+      // Pending, but no cook is owed, so a pick has nothing to answer from.
+      expect(renderWindow.getFrame(0)?.maskStatus).toBe(
+        PreparedRenderFrameMaskStatus.Pending,
+      );
+      expect(renderWindow.getPendingMaskInstructions(0)).toBeUndefined();
 
       renderWindow.destroy();
     } finally {

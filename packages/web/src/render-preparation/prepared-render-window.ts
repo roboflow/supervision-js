@@ -105,6 +105,19 @@ export enum PreparedRenderFrameMaskStatus {
 
 export interface PreparedRenderWindow {
   getFrame(mediaTime: number): PreparedRenderFrame | undefined;
+  /**
+   * For a frame whose masks are pending, what the cook owed for it works from:
+   * the frame and the mask instructions it started with; while it waits in the
+   * queue, what its own frame, style and media time resolve to; while a full
+   * queue keeps it out, what this frame, the current style and this media time
+   * resolve to. Undefined when no cook is owed.
+   */
+  getPendingMaskInstructions(mediaTime: number):
+    | {
+        readonly frame: DetectionFrame;
+        readonly instructions: readonly SerializableMaskInstruction[];
+      }
+    | undefined;
   /** Revision of the prepared artifact, including replacements at the same time. */
   getArtifactRevision(mediaTime: number): number;
   /** Recooks the active frame and its targets after the display raster size changes. */
@@ -365,6 +378,11 @@ export function createPreparedRenderWindow(options: {
   const pendingMaskFrames = new Map<string, PendingMaskFrame>();
   const queuedMaskFrameKeys: string[] = [];
   const inFlightMaskFrames = new Set<PendingMaskFrame>();
+  /** The instructions a started cook works from, for as long as its job lives. */
+  const startedInstructions = new WeakMap<
+    PendingMaskFrame,
+    readonly SerializableMaskInstruction[]
+  >();
   const fineUpgradeRequests = new Set<PendingMaskFrame>();
   const emptyMaskFrameKeys = new Set<string>();
   // Detection frames are immutable snapshots. A new object at an existing
@@ -526,6 +544,7 @@ export function createPreparedRenderWindow(options: {
         maskStyle: job.maskStyle,
         mediaTime: job.mediaTime,
       });
+      startedInstructions.set(job, instructions);
 
       if (instructions.length === 0) {
         emptyMaskFrameKeys.add(key);
@@ -1025,6 +1044,22 @@ export function createPreparedRenderWindow(options: {
 
   return {
     getFrame,
+
+    getPendingMaskInstructions(mediaTime) {
+      const frame = options.detectionTimeline.selectFrame(mediaTime);
+      // A terminal preparation error clears the queue: no cook is owed.
+      if (terminalPreparationError || !maskStyle || !frame) return undefined;
+      // No job: a full queue keeps the active frame out for now. Its cook
+      // will start from the frame, style and media time it is asked at.
+      const job = pendingMaskFrames.get(getFrameKey(frame));
+      const source = job ?? { frame, maskStyle, mediaTime };
+      return {
+        frame: source.frame,
+        instructions:
+          (job && startedInstructions.get(job)) ??
+          (options.resolveInstructions ?? resolveMaskInstructions)(source),
+      };
+    },
 
     getArtifactRevision(mediaTime) {
       const frame = options.detectionTimeline.selectFrame(mediaTime);
