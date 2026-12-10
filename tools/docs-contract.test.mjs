@@ -160,7 +160,7 @@ test("TypeDoc does not publish the private workspace version", async () => {
   assert.equal(config.includeVersion, false);
 });
 
-test("documentation toolbar mirrors the browser package manifest version", async () => {
+test("documentation toolbar mirrors the browser package manifest's minor line", async () => {
   const packageJson = JSON.parse(
     await readFile(path.join(rootDir, "packages/web/package.json"), "utf8"),
   );
@@ -179,7 +179,11 @@ test("documentation toolbar mirrors the browser package manifest version", async
   )?.[1];
 
   assert.equal(packageName, packageJson.name);
-  assert.equal(packageVersion, packageJson.version);
+  // The patch comes from the release tag, so the toolbar names only the line.
+  assert.equal(
+    packageVersion,
+    packageJson.version.split(".").slice(0, 2).join("."),
+  );
   assert.equal(
     packageReleaseStatus,
     packageJson.version.includes("-next.") ? "next preview" : "",
