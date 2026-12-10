@@ -94,9 +94,19 @@ Higher `Detection.zIndex` draws in front. Missing values use the detection's
 frame index, and equal values follow frame order. Each mask preserves its own
 coverage, so transparent overlaps reveal lower detections and holes remain
 transparent. `preferTopmost` makes pointer picking follow this same stack.
-After a style or detection change, masks are prepared again. Meanwhile a press,
-a right-click or a hover still picks them, as it will once they are drawn.
 Labels and interaction overlays keep their established positions above it.
+
+After a style or detection change, masks are prepared again. Meanwhile a press,
+a right-click or a hover still picks them, as it will once they are drawn. The
+masks the change keeps stay on screen, in the new paint and order, until the
+prepared masks are drawn. A mask the change hides or removes leaves at once. A
+reshaped mask leaves too and comes back in its new shape once prepared, and a
+new mask appears then. With a source from
+`createWebVideoEngineMediaRendererSource()`, every mask leaves until then.
+
+In this mode, fill and border paint are read from the style each time masks are
+drawn. A style whose resolvers change only paint can keep one `artifactKey`, and
+switching to it prepares nothing again.
 
 This mode retains independent cropped mask coverage and one active texture per
 mask. Omit `maskOrder` to keep the dense mask layer used by existing sessions.
