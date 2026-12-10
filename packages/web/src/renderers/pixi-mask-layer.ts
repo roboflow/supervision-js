@@ -256,7 +256,12 @@ export function createPixiMaskLayer(options: {
   readonly detectionTimeline: BufferedDetectionTimeline;
   readonly maskHaloStyle?: MaskHaloStyle | null;
   readonly maskStyle: MaskStyle;
-  readonly onPreparedWindowChange?: () => void;
+  /**
+   * Fires whenever what the window covers may have changed. `masksLeft` says
+   * the layer took masks off the screen outside a draw, so the screen needs
+   * a new render even though what the window covers did not move.
+   */
+  readonly onPreparedWindowChange?: (masksLeft?: boolean) => void;
   /** Detaches other layers borrowing a mask texture before its owner releases it. */
   readonly onTextureEvicted?: (texture: PixiTexture) => void;
   /**
@@ -266,6 +271,12 @@ export function createPixiMaskLayer(options: {
    */
   readonly acceptsUnalignedTextureRows?: () => boolean;
   readonly renderPreparation?: RenderPreparationOptions;
+  /**
+   * Keeps ordered masks on screen while the frame they belong to is prepared
+   * again, instead of taking them all off until it is. Only for a scene that
+   * draws on demand: a scene that presents producer frames clears them.
+   */
+  readonly keepFrameWhilePrepared?: boolean;
   readonly resolveInstructions?: (options: {
     readonly frame: import("supervision-js-core").DetectionFrame;
     readonly maskStyle: MaskStyle;
@@ -294,6 +305,8 @@ export function createPixiMaskLayer(options: {
   let isFillVisible = true;
   let visibleMaskMediaTime: number | null = null;
   let visibleMaskFrameId: PresentedFrameId | null = null;
+  /** The frame on screen, kept there while the window prepares it again. */
+  let heldFrameKey: string | null = null;
   let isDestroyed = false;
   const maskTextures = new Map<string, PixiTexture>();
   const haloTextures = new Map<string, PixiTexture>();
@@ -309,6 +322,7 @@ export function createPixiMaskLayer(options: {
     detectionTimeline: options.detectionTimeline,
     maskStyle: options.maskStyle,
     onMaskFrameEvicted(key) {
+      if (holdVisibleFrame(key)) return;
       orderedUnits?.releaseFrame(key);
       destroyTexture(key);
 
@@ -317,11 +331,18 @@ export function createPixiMaskLayer(options: {
       }
     },
     onPreparedWindowChange() {
-      if (!isDestroyed) {
-        options.onPreparedWindowChange?.();
-      }
+      if (isDestroyed) return;
+      // A cook that failed for good leaves nothing to draw the held masks
+      // from, and nothing in what the window covers moves to draw them again.
+      const masksLeft = heldFrameKey !== null && !getHeldFrameInstructions();
+      if (masksLeft) hideSprite();
+      options.onPreparedWindowChange?.(masksLeft);
     },
     onMaskFramesCleared() {
+      if (holdVisibleFrame(visibleMaskFrameKey)) {
+        destroyTextures(heldFrameKey);
+        return;
+      }
       orderedUnits?.clear();
       destroyTextures();
       hideSprite();
@@ -391,6 +412,7 @@ export function createPixiMaskLayer(options: {
       const preparedFrame = preparedRenderWindow.getFrame(mediaTime);
 
       if (preparedFrame?.maskFrame) {
+        releaseHeldFrame();
         activeDetectionFrame = preparedFrame.detectionFrame;
         activeViewportScale = viewportScale;
         showMaskFrame(
@@ -402,11 +424,23 @@ export function createPixiMaskLayer(options: {
         return;
       }
 
+      if (
+        preparedFrame?.key === heldFrameKey &&
+        preparedFrame.maskStatus === PreparedRenderFrameMaskStatus.Pending &&
+        repaintHeldFrame(viewportScale)
+      ) {
+        return;
+      }
+
       hideSprite();
     },
 
     redrawViewportStyles(viewportScale) {
       if (!isFillVisible) return;
+      if (heldFrameKey !== null) {
+        if (!repaintHeldFrame(viewportScale)) hideSprite();
+        return;
+      }
       const frame = activeIdMaskFrame ?? activeRgbaMaskFrame;
       if (frame) {
         if (orderedUnits) {
@@ -534,6 +568,7 @@ export function createPixiMaskLayer(options: {
       if (
         !coverage ||
         !visibleMaskFrameKey ||
+        heldFrameKey !== null ||
         detectionFrameTime !== visibleMaskMediaTime
       ) {
         return null;
@@ -554,21 +589,12 @@ export function createPixiMaskLayer(options: {
     setRasterDisplay(display, resolutionScale = 1) {
       if (isDestroyed) return;
       const previousWidth = resolveMaxRasterWidth();
-      const previousPixelRatio = rasterDisplay
-        ? resolveDisplayPixelRatio(rasterDisplay) * rasterResolutionScale
-        : 1;
+      const previousPixelRatio = resolveStrokePixelRatio();
       const pixelRatio = resolveDisplayPixelRatio(display) * resolutionScale;
       rasterDisplay = display;
       rasterResolutionScale = resolutionScale;
       idMaskRenderer?.setStrokePixelRatio(pixelRatio);
-      const activeFrame = activeIdMaskFrame ?? activeRgbaMaskFrame;
-      if (
-        pixelRatio !== previousPixelRatio &&
-        activeFrame &&
-        orderedUnits &&
-        isFillVisible
-      )
-        renderOrderedMasks(activeFrame, activeViewportScale);
+      if (pixelRatio !== previousPixelRatio) redrawOrderedMasks();
       const nextWidth = resolveMaxRasterWidth();
       if (mediaWidth > 0 && previousWidth !== nextWidth) {
         preparedRenderWindow.invalidateRasterSize();
@@ -594,9 +620,7 @@ export function createPixiMaskLayer(options: {
 
       preparedRenderWindow.setMaskStyle(nextMaskStyle);
       refreshHalo();
-      const activeFrame = activeIdMaskFrame ?? activeRgbaMaskFrame;
-      if (activeFrame && orderedUnits && isFillVisible)
-        renderOrderedMasks(activeFrame, activeViewportScale);
+      redrawOrderedMasks();
     },
 
     setMaskHaloStyle(nextMaskHaloStyle) {
@@ -622,6 +646,7 @@ export function createPixiMaskLayer(options: {
       }
 
       isDestroyed = true;
+      releaseHeldFrame();
       preparedRenderWindow.destroy();
       destroyTextures();
       orderedUnits?.clear();
@@ -705,10 +730,107 @@ export function createPixiMaskLayer(options: {
       },
       viewportScale,
       maskOpacity,
-      rasterDisplay
-        ? resolveDisplayPixelRatio(rasterDisplay) * rasterResolutionScale
-        : 1,
+      resolveStrokePixelRatio(),
     );
+  }
+
+  /** Paints the ordered masks on screen again after their paint changed. */
+  function redrawOrderedMasks() {
+    if (heldFrameKey !== null) {
+      if (!repaintHeldFrame(activeViewportScale)) hideSprite();
+      return;
+    }
+    const activeFrame = activeIdMaskFrame ?? activeRgbaMaskFrame;
+    if (activeFrame && orderedUnits && isFillVisible)
+      renderOrderedMasks(activeFrame, activeViewportScale);
+  }
+
+  /**
+   * The window let go of the frame on screen to prepare it again. Its ordered
+   * masks stay drawn until the replacement is, so an unchanged mask never
+   * leaves the screen only to come back.
+   */
+  function holdVisibleFrame(key: string | null) {
+    if (
+      isDestroyed ||
+      !options.keepFrameWhilePrepared ||
+      !orderedUnits ||
+      !isFillVisible ||
+      key === null ||
+      key !== visibleMaskFrameKey
+    )
+      return false;
+    heldFrameKey = key;
+    // Region coverage is cut from each detection's own mask, which the held
+    // paint does not check, so it goes as it does when nothing is held.
+    destroyRegionMaskTextures(key);
+    return true;
+  }
+
+  /**
+   * What a press picks from while the held frame is prepared again, and what
+   * its cook will draw. Undefined once no cook is owed.
+   */
+  function getHeldFrameInstructions() {
+    return visibleMaskMediaTime === null
+      ? undefined
+      : preparedRenderWindow.getPendingMaskInstructions(visibleMaskMediaTime);
+  }
+
+  /**
+   * Draws the held masks from the instructions a press picks from, so a mask
+   * stays on screen only where a press picks it. False when nothing is left to
+   * draw. Once a held mask leaves or moves in the order, the id raster of its
+   * cook no longer names the masks on screen. It is then dropped as it is
+   * when nothing is held: halo, focus, hover and selection lose it.
+   */
+  function repaintHeldFrame(viewportScale: number) {
+    const pending = getHeldFrameInstructions();
+    if (!pending || !orderedUnits || !isFillVisible) return false;
+    const { frame } = pending;
+    const mediaTime = visibleMaskMediaTime!;
+    activeViewportScale = viewportScale;
+    const { drawn, idsHold } = orderedUnits.repaint(
+      frame,
+      pending.instructions,
+      (detectionIndex) => {
+        const detection = frame.detections[detectionIndex];
+        return detection
+          ? currentMaskStyle.resolve(detection, {
+              detectionIndex,
+              frame,
+              mediaTime,
+            })
+          : undefined;
+      },
+      viewportScale,
+      maskOpacity,
+      resolveStrokePixelRatio(),
+    );
+    if (drawn === 0) return false;
+    if (!idsHold && (activeIdMaskFrame || activeRgbaMaskFrame)) {
+      activeIdMaskFrame = null;
+      activeRgbaMaskFrame = null;
+      destroyTexture(heldFrameKey!);
+    }
+    // The halo is resolved from the frame on screen, which may have changed.
+    refreshHalo();
+    return true;
+  }
+
+  /** Ends the hold: the held masks and the textures of their cook go. */
+  function releaseHeldFrame() {
+    if (heldFrameKey === null) return;
+    const key = heldFrameKey;
+    heldFrameKey = null;
+    orderedUnits?.releaseFrame(key);
+    destroyTexture(key);
+  }
+
+  function resolveStrokePixelRatio() {
+    return rasterDisplay
+      ? resolveDisplayPixelRatio(rasterDisplay) * rasterResolutionScale
+      : 1;
   }
 
   function resolveIdMaskStatus() {
@@ -716,7 +838,7 @@ export function createPixiMaskLayer(options: {
       return PixiMaskLayerIdMaskStatus.Present;
     }
 
-    return activeRgbaMaskFrame
+    return activeRgbaMaskFrame || heldFrameKey !== null
       ? PixiMaskLayerIdMaskStatus.Absent
       : PixiMaskLayerIdMaskStatus.None;
   }
@@ -891,13 +1013,7 @@ export function createPixiMaskLayer(options: {
     }
 
     maskSprite.visible = false;
-    idMaskRenderer.render(
-      maskFrame,
-      texture,
-      rasterDisplay
-        ? resolveDisplayPixelRatio(rasterDisplay) * rasterResolutionScale
-        : 1,
-    );
+    idMaskRenderer.render(maskFrame, texture, resolveStrokePixelRatio());
   }
 
   function hideFill() {
@@ -915,6 +1031,7 @@ export function createPixiMaskLayer(options: {
    * so a draw that puts none up has to drop them all in the same step.
    */
   function hideSprite() {
+    releaseHeldFrame();
     visibleMaskMediaTime = null;
     visibleMaskFrameKey = null;
     visibleMaskFrameId = null;
@@ -976,7 +1093,18 @@ export function createPixiMaskLayer(options: {
     }
   }
 
-  function destroyTextures() {
+  /** All textures, or all but those of the frame `keepKey` names. */
+  function destroyTextures(keepKey: string | null = null) {
+    if (keepKey !== null) {
+      for (const key of new Set([
+        ...maskTextures.keys(),
+        ...haloTextures.keys(),
+        ...regionMaskTextures.keys(),
+      ]))
+        if (key !== keepKey) destroyTexture(key);
+      return;
+    }
+
     releaseTextureBindings();
 
     for (const texture of maskTextures.values()) {
