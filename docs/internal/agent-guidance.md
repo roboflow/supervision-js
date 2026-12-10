@@ -61,11 +61,12 @@ fixture augmentation out of the published package API; public
 `AnnotationRenderer` descriptors remain semantic configuration.
 
 The documentation toolbar displays the browser package's minor line, such as
-`v0.3`, from `docs/public/typedoc-icons.js`. It changes only in the pull request
-that moves `packages/web/package.json` to a new minor or major, and
-`npm run docs:check` rejects a toolbar line whose major and minor differ from
-the manifest. A patch release changes neither: the published patch comes from
-the release tag, so docs never name one. Install guidance uses
+`v0.3`, from `docs/public/typedoc-icons.js`. It changes in the pull request that
+moves `packages/web/package.json` to a new minor or major. A pull request that
+prepares a manual publish may instead set it to the manifest's full version.
+`npm run docs:check` accepts the manifest's major and minor or its full version,
+and rejects anything else. A patch published from a GitHub Release changes
+neither, because its version comes from the release tag. Install guidance uses
 `npm install supervision` or a range, never an exact patch. See
 [`npm-release.md`](npm-release.md).
 
@@ -194,10 +195,11 @@ Run from the repository root:
 the repository; it needs the registry and is not part of `npm run verify`. See
 [`tarball-packaging.md`](tarball-packaging.md).
 
-Publishing a GitHub Release runs the npm workflow, which publishes that
-generated tarball with the release tag as its version; it never publishes
-`packages/web` directly. See [`npm-release.md`](npm-release.md) before releasing
-or modifying it.
+The npm workflow publishes that generated tarball, never `packages/web`
+directly, in two ways: publishing a GitHub Release publishes the release tag's
+version, and a manual run publishes the version `packages/web/package.json`
+carries, then tags it and creates its GitHub Release. See
+[`npm-release.md`](npm-release.md) before releasing or modifying it.
 
 `eval:demo` measures the running demo over the Chrome DevTools Protocol:
 painting while nothing moves, detection sync, transport latency, gesture stress,

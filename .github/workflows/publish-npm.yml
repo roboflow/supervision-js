@@ -1,11 +1,31 @@
 name: Publish npm package
 
-# Publishing a GitHub Release publishes its tag to npm. The tag is the version:
-# v<version> goes to latest, and a release marked as a pre-release goes to next.
-# Promoting a pre-release later does not publish again.
+# This workflow publishes supervision to npm in two ways, through the same checks:
+#
+# - Publishing a GitHub Release publishes its tag. The tag is the version:
+#   v<version> goes to latest, and a release marked as a pre-release goes to
+#   next. Promoting a pre-release later does not publish again.
+# - Running this workflow by hand publishes the version packages/web/package.json
+#   carries, from main, or from a release/* branch to next. A latest run then
+#   creates the tag v<version> and its GitHub Release.
+#
+# The manual run creates that release with GITHUB_TOKEN, and GitHub starts no
+# workflow run for an event GITHUB_TOKEN causes (workflow_dispatch and
+# repository_dispatch aside), so the release does not publish a second time.
+# If it ever did, the tag check would refuse a version npm already has.
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      dist_tag:
+        description: Select latest for a stable release; use next only for an explicit prerelease or canary.
+        required: true
+        default: latest
+        type: choice
+        options:
+          - next
+          - latest
 
 permissions:
   contents: read
@@ -16,6 +36,13 @@ concurrency:
 
 jobs:
   publish:
+    # A release publishes from its tag. A manual run publishes from main, or
+    # from a release/* branch to next; from anywhere else it is skipped.
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/main' ||
+      (startsWith(github.ref, 'refs/heads/release/') && inputs.dist_tag == 'next')))
     name: Verify and publish supervision
     # npm attaches provenance only to packages published from GitHub-hosted runners.
     runs-on: ubuntu-latest
@@ -24,12 +51,15 @@ jobs:
       id-token: write
     environment:
       name: npm-publish
+    outputs:
+      version: ${{ steps.release.outputs.version }}
 
     steps:
-      - name: Check out the release tag
+      # A release publishes its tag; a manual run, the commit it started on.
+      - name: Check out the commit to publish
         uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ github.event.release.tag_name }}
+          ref: ${{ github.event_name == 'release' && format('refs/tags/{0}', github.event.release.tag_name) || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -40,11 +70,19 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
+      - name: Read the manifest version
+        id: manifest
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "tag=v$(node -p "require('./packages/web/package.json').version")" >> "${GITHUB_OUTPUT}"
+
+      # A manual run is checked as the release v<manifest version> would be,
+      # with next standing for a pre-release.
       - name: Check the release tag
         id: release
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || steps.manifest.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease == true || inputs.dist_tag == 'next' }}
         run: node tools/release-tag.mjs
 
       - name: Install dependencies
@@ -53,8 +91,10 @@ jobs:
       - name: Verify repository
         run: npm run verify
 
-      # The manifest on main carries the minor line; the patch comes from the
-      # tag. This also updates the lockfile's mirror of it.
+      # For a release, the manifest on main carries the minor line and the
+      # patch comes from the tag; this also updates the lockfile's mirror of
+      # it. A manual run publishes the manifest's version, so this changes
+      # nothing there.
       - name: Stamp the release version
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -120,3 +160,73 @@ jobs:
           fi
 
           exit 1
+
+  # Only a manual latest run gets here: a release event already has its tag and
+  # release. This is the one job that writes to the repository.
+  github-release:
+    needs: publish
+    if: github.event_name == 'workflow_dispatch' && inputs.dist_tag == 'latest'
+    name: Create GitHub release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out published source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Create or verify release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${VERSION}" ]]; then
+            echo "The publish job reported no version." >&2
+            exit 1
+          fi
+          tag="v${VERSION}"
+          release_sha="$(git rev-parse HEAD)"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --tags --force
+
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            tag_sha="$(git rev-list -n 1 "${tag}")"
+            if [[ "${tag_sha}" != "${release_sha}" ]]; then
+              echo "Existing ${tag} points to ${tag_sha}, not ${release_sha}." >&2
+              exit 1
+            fi
+
+            echo "Git tag ${tag} already points to the release commit."
+            exit 0
+          fi
+
+          git tag --annotate "${tag}" "${release_sha}" --message "supervision ${tag}"
+          gh auth setup-git --hostname github.com
+          git push origin "refs/tags/${tag}"
+
+      # GITHUB_TOKEN creates this release, so its release event starts no run
+      # of this workflow.
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "GitHub Release ${tag} already exists."
+            exit 0
+          fi
+
+          gh release create "${tag}" \
+            --title "supervision ${tag}" \
+            --generate-notes

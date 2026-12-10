@@ -21,6 +21,7 @@ function fakeIo({
   manifest = "0.3.6",
   versions = ["0.3.4", "0.3.5", "0.3.6", "0.2.17-release-race.0"],
   latest = "0.3.6",
+  tags = {},
 } = {}) {
   const branches = {
     [MAIN_SHA]: ["main", "release/0.3"],
@@ -37,7 +38,22 @@ function fakeIo({
     async registry() {
       return { versions: new Set(versions), latest };
     },
+    async tagCommit(tag) {
+      return tags[tag] ?? null;
+    },
   };
+}
+
+/** An io whose every read fails the test, for refusals that must come first. */
+function untouchedIo(reason) {
+  return new Proxy(
+    {},
+    {
+      get(_, method) {
+        throw new Error(`read ${String(method)} ${reason}`);
+      },
+    },
+  );
 }
 
 function refusal(pattern) {
@@ -82,14 +98,7 @@ test("the first release of a minor publishes once the manifest is at that minor"
 });
 
 test("a tag that is not v<semver> is refused before git or npm is read", async () => {
-  const untouched = new Proxy(
-    {},
-    {
-      get(_, method) {
-        throw new Error(`read ${String(method)} for a malformed tag`);
-      },
-    },
-  );
+  const untouched = untouchedIo("for a malformed tag");
 
   for (const tag of [
     "0.3.7",
@@ -257,12 +266,14 @@ test("outside Actions the script only runs as a dry run", () => {
   assert.equal(plain.status, 1);
   assert.match(plain.stdout, /^::error::Outside GitHub Actions/m);
 
-  const flagged = runScript(["--tag", "v0.3.7"]);
-  assert.equal(flagged.status, 1);
-  assert.match(
-    flagged.stdout,
-    /^::error::--tag, --prerelease, --sha and --assume-unpublished need --dry-run\./m,
-  );
+  for (const args of [["--tag", "v0.3.7"], ["--manual"]]) {
+    const flagged = runScript(args);
+    assert.equal(flagged.status, 1);
+    assert.match(
+      flagged.stdout,
+      /^::error::--tag, --prerelease, --manual, --dist-tag, --sha and --assume-unpublished need --dry-run\./m,
+    );
+  }
 
   const untagged = runScript(["--dry-run"]);
   assert.equal(untagged.status, 1);
@@ -272,6 +283,7 @@ test("outside Actions the script only runs as a dry run", () => {
 test("in Actions a malformed tag fails with one error line", () => {
   const result = runScript([], {
     GITHUB_ACTIONS: "true",
+    RELEASE_EVENT: "release",
     RELEASE_TAG: "v0.3.7+build.1",
     RELEASE_PRERELEASE: "false",
   });
@@ -279,4 +291,226 @@ test("in Actions a malformed tag fails with one error line", () => {
   assert.equal(result.status, 1);
   assert.equal(result.stdout.trim().split("\n").length, 1);
   assert.match(result.stdout, /^::error::The release tag "v0\.3\.7\+build\.1"/);
+});
+
+/** A manual run's request: the tag is v and the manifest's version at `sha`. */
+function manualRun(version, { next = false, sha = MAIN_SHA } = {}) {
+  return { tag: `v${version}`, prerelease: next, sha, manual: true };
+}
+
+/** A refusal for a manual run, which has no release to delete. */
+function manualRefusal(pattern) {
+  return (error) => {
+    refusal(pattern)(error);
+    assert.doesNotMatch(
+      error.message,
+      /delete this release|Delete this release/,
+    );
+    return true;
+  };
+}
+
+test("a manual run publishes the manifest's version from main to latest", async () => {
+  const result = await checkRelease(
+    manualRun("0.3.7"),
+    fakeIo({ manifest: "0.3.7" }),
+  );
+
+  assert.equal(result.version, "0.3.7");
+  assert.equal(result.distTag, "latest");
+  assert.match(
+    result.summary,
+    /supervision 0\.3\.7 to npm `latest` from packages\/web\/package\.json at aaaaaaa, then tagging it v0\.3\.7 with a GitHub release\./,
+  );
+});
+
+test("a manual next run publishes a prerelease manifest from main or a release branch", async () => {
+  for (const sha of [MAIN_SHA, RELEASE_BRANCH_SHA]) {
+    const result = await checkRelease(
+      manualRun("0.4.0-next.0", { next: true, sha }),
+      fakeIo({ manifest: "0.4.0-next.0" }),
+    );
+
+    assert.equal(result.version, "0.4.0-next.0");
+    assert.equal(result.distTag, "next");
+    assert.doesNotMatch(result.summary, /tagging/);
+  }
+});
+
+test("a manual run whose manifest is not a publishable version blames the manifest", async () => {
+  await assert.rejects(
+    checkRelease(
+      manualRun("0.3.7+build.1"),
+      untouchedIo("for a malformed manifest version"),
+    ),
+    manualRefusal(
+      /version in packages\/web\/package\.json at aaaaaaa as the tag "v0\.3\.7\+build\.1", which is not v<major>\.<minor>\.<patch>/,
+    ),
+  );
+});
+
+test("a manual run's dist-tag has to agree with the manifest's version", async () => {
+  await assert.rejects(
+    checkRelease(
+      manualRun("0.3.7", { next: true }),
+      fakeIo({ manifest: "0.3.7" }),
+    ),
+    manualRefusal(/is 0\.3\.7, a stable version, but this run selected next/),
+  );
+  await assert.rejects(
+    checkRelease(
+      manualRun("0.3.7-next.0"),
+      fakeIo({ manifest: "0.3.7-next.0" }),
+    ),
+    manualRefusal(
+      /is 0\.3\.7-next\.0, a prerelease version, but this run selected latest/,
+    ),
+  );
+});
+
+test("a manual run refuses a tag that already exists on another commit, before reading branches or npm", async () => {
+  const tagged = new Proxy(
+    {},
+    {
+      get(_, method) {
+        if (method === "tagCommit") return async () => BRANCH_SHA;
+        throw new Error(
+          `read ${String(method)} once the tag is known to exist elsewhere`,
+        );
+      },
+    },
+  );
+
+  await assert.rejects(
+    checkRelease(manualRun("0.3.7"), tagged),
+    manualRefusal(
+      /v0\.3\.7 already points at bbbbbbb, not at aaaaaaa, and a release tag never moves/,
+    ),
+  );
+});
+
+test("a manual run may find its tag already on the commit it publishes", async () => {
+  const result = await checkRelease(
+    manualRun("0.3.7"),
+    fakeIo({ manifest: "0.3.7", tags: { "v0.3.7": MAIN_SHA } }),
+  );
+
+  assert.equal(result.version, "0.3.7");
+});
+
+test("a manual latest run has to start on main, and a next run on main or a release branch", async () => {
+  for (const sha of [BRANCH_SHA, RELEASE_BRANCH_SHA]) {
+    await assert.rejects(
+      checkRelease(manualRun("0.3.7", { sha }), fakeIo({ manifest: "0.3.7" })),
+      manualRefusal(/This run is at \w{7}, which is not on main/),
+    );
+  }
+  await assert.rejects(
+    checkRelease(
+      manualRun("0.3.7-next.0", { next: true, sha: BRANCH_SHA }),
+      fakeIo({ manifest: "0.3.7-next.0" }),
+    ),
+    manualRefusal(/which is on neither main nor a release\/\* branch/),
+  );
+});
+
+test("a manual run publishes exactly the manifest's version", async () => {
+  await assert.rejects(
+    checkRelease(manualRun("0.3.8"), fakeIo({ manifest: "0.3.7" })),
+    manualRefusal(
+      /This run was asked to publish 0\.3\.8, but packages\/web\/package\.json at aaaaaaa is 0\.3\.7/,
+    ),
+  );
+});
+
+test("a manual run refuses a version npm already has", async () => {
+  await assert.rejects(
+    checkRelease(manualRun("0.3.6"), fakeIo()),
+    manualRefusal(
+      /supervision 0\.3\.6 is already on npm[\s\S]*see Recovery in docs\/internal\/npm-release\.md/,
+    ),
+  );
+});
+
+test("a manual run behind versions that releases published is refused", async () => {
+  // The manifest still names an old patch while releases moved npm ahead.
+  await assert.rejects(
+    checkRelease(
+      manualRun("0.3.7"),
+      fakeIo({
+        manifest: "0.3.7",
+        versions: ["0.3.6", "0.3.8"],
+        latest: "0.3.8",
+      }),
+    ),
+    manualRefusal(/0\.3\.7, the version in .* is not newer than 0\.3\.8/),
+  );
+});
+
+test("a release of a version a manual run already published is refused", async () => {
+  await assert.rejects(
+    checkRelease(
+      { tag: "v0.3.7", prerelease: false, sha: MAIN_SHA },
+      fakeIo({ manifest: "0.3.7", versions: ["0.3.6", "0.3.7"] }),
+    ),
+    refusal(/If a manual run of this workflow .* published it/),
+  );
+});
+
+test("a manual dry run takes --dist-tag, not --tag or --prerelease", () => {
+  for (const args of [
+    ["--dry-run", "--manual", "--tag", "v0.3.7"],
+    ["--dry-run", "--manual", "--prerelease"],
+  ]) {
+    const result = runScript(args);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^::error::--manual reads the version from/m);
+  }
+
+  const wrongTag = runScript(["--dry-run", "--manual", "--dist-tag", "beta"]);
+  assert.equal(wrongTag.status, 1);
+  assert.match(wrongTag.stdout, /^::error::--dist-tag is latest or next/m);
+
+  const unpaired = runScript([
+    "--dry-run",
+    "--tag",
+    "v0.3.7",
+    "--dist-tag",
+    "next",
+  ]);
+  assert.equal(unpaired.status, 1);
+  assert.match(unpaired.stdout, /^::error::--dist-tag needs --manual/m);
+});
+
+test("in Actions the workflow event selects the mode", () => {
+  for (const event of [undefined, "push"]) {
+    const result = runScript([], {
+      GITHUB_ACTIONS: "true",
+      ...(event ? { RELEASE_EVENT: event } : {}),
+      RELEASE_TAG: "v0.3.7",
+      RELEASE_PRERELEASE: "false",
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stdout,
+      /^::error::RELEASE_EVENT must be release or workflow_dispatch/m,
+    );
+  }
+});
+
+test("in Actions a manual run has to check out the commit it was started on", () => {
+  const result = runScript([], {
+    GITHUB_ACTIONS: "true",
+    RELEASE_EVENT: "workflow_dispatch",
+    RELEASE_TAG: "v0.3.7",
+    RELEASE_PRERELEASE: "false",
+    GITHUB_SHA: "0".repeat(40),
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stdout,
+    /^::error::The checkout is at \w{7} but this run was started on 0000000; the workflow has to check out github\.sha\./m,
+  );
 });
