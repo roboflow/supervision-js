@@ -63,6 +63,9 @@ export interface DetectionPickOptions {
   };
   readonly includeLocked?: boolean;
   readonly includeMasks?: boolean;
+  /** Return false to make a detection unpickable. A renderer applies it to
+   *  geometry, name tags and the marquee, and to masks when maskOrder is
+   *  "detection". */
   readonly filter?: (detection: Detection, detectionIndex: number) => boolean;
 }
 

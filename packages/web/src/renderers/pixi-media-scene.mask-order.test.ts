@@ -5,6 +5,7 @@ import {
   encodeBinaryMask,
   StrokeAlignment,
   type DetectionFrame,
+  type DetectionMask,
   type MaskStyle,
 } from "supervision-js-core";
 import {
@@ -13,7 +14,12 @@ import {
   pixiMock,
   resetMocks,
 } from "../../../../test/media-renderer-harness";
-import { RenderPreparationMode } from "#types/render-preparation";
+import {
+  RenderPreparationArtifactFrameStatus,
+  RenderPreparationArtifactKind,
+  RenderPreparationMode,
+  type RenderPreparationDiagnostics,
+} from "#types/render-preparation";
 import { createStaticImageMediaSource } from "#media/static-image-media-source";
 
 const mask = encodeBinaryMask(new Uint8Array(64 * 64).fill(1), 64, 64);
@@ -315,6 +321,299 @@ describe("mask order through the media renderer", () => {
         (mesh) => mesh.destroy.mock.calls.length > 0,
       ),
     ).toBe(true);
+  });
+});
+
+describe("mask picks while masks are prepared again", () => {
+  /** A square of a 64x64 image, with an optional square hole in its middle. */
+  function square(left: number, top: number, size: number, hole = 0) {
+    const data = new Uint8Array(64 * 64);
+    const holeStart = (size - hole) / 2;
+    for (let y = 0; y < size; y += 1)
+      for (let x = 0; x < size; x += 1) {
+        const inHole =
+          hole > 0 &&
+          x >= holeStart &&
+          x < holeStart + hole &&
+          y >= holeStart &&
+          y < holeStart + hole;
+        if (!inHole) data[(top + y) * 64 + left + x] = 1;
+      }
+    return encodeBinaryMask(data, 64, 64);
+  }
+  // Version 0: "under" at the top left, "over" overlapping it with a hole.
+  // Version 1: "under" moves down and changes class; every object is new.
+  const UNDER_0 = square(0, 0, 40);
+  const UNDER_1 = square(0, 24, 40);
+  const OVER = square(20, 20, 40, 10);
+  function frameAt(version: number): DetectionFrame {
+    return {
+      mediaTime: 0,
+      detections: [
+        {
+          id: "under",
+          className: `v${version}`,
+          mask: { ...(version === 0 ? UNDER_0 : UNDER_1) },
+        },
+        { id: "over", className: "over", mask: { ...OVER } },
+      ],
+    };
+  }
+  const AT = {
+    oldUnder: { x: 10, y: 10 },
+    newUnder: { x: 10, y: 50 },
+    overlap: { x: 30, y: 30 },
+    hole: { x: 38, y: 38 },
+    empty: { x: 62, y: 2 },
+  };
+  const VERSION_1_PICKS = {
+    oldUnder: null,
+    newUnder: "under",
+    overlap: "over",
+    hole: "under",
+    empty: null,
+  };
+  /** No artifactKey: every new style is a new artifact. */
+  function plainStyle(color: number): MaskStyle {
+    return {
+      resolve: (detection) =>
+        detection.mask
+          ? { alpha: 0.5, color, mask: detection.mask }
+          : undefined,
+    };
+  }
+
+  type Pick = {
+    detection: { id: string; className?: string; mask?: DetectionMask };
+  } | null;
+
+  function send(
+    type: "pointerdown" | "pointerup" | "pointermove",
+    point: { x: number; y: number },
+    button = 0,
+  ) {
+    const handler = pixiMock.containerInstances
+      .flatMap((container) => container.on.mock.calls)
+      .find(([name]) => name === type)?.[1];
+    expect(handler).toBeTypeOf("function");
+    handler({
+      button,
+      buttons: type === "pointerdown" ? 1 << button : 0,
+      getLocalPosition: () => point,
+      pointerId: 1,
+      timeStamp: 0,
+    });
+  }
+
+  /** Masks on screen: mask meshes in the stage tree whose ancestors are all visible. */
+  function drawnMasks() {
+    let count = 0;
+    const walk = (display: Display) => {
+      if (display.visible === false) return;
+      if (
+        (display.shader?.resources.maskUniforms?.uniforms.uFillPalette[7] ??
+          0) > 0
+      )
+        count += 1;
+      (display.children ?? []).forEach(walk);
+    };
+    const root = pixiMock.stageAddChild.mock.calls.at(-1)?.[0] as
+      Display | undefined;
+    if (root) walk(root);
+    return count;
+  }
+
+  async function scene(
+    options: {
+      readonly maskOrder?: "detection";
+      readonly filter?: (detection: { id?: unknown }) => boolean;
+    } = { maskOrder: "detection" },
+  ) {
+    resetMocks();
+    let version = 0;
+    let frame = frameAt(0);
+    let diagnostics: RenderPreparationDiagnostics | undefined;
+    const presses: Pick[] = [];
+    const hovers: Pick[] = [];
+    const renderer = await createRenderer(false, false, {
+      source: createStaticImageMediaSource({
+        draw() {},
+        height: 64,
+        width: 64,
+      }),
+      src: undefined,
+      maskOrder: options.maskOrder,
+      labelStyle: null,
+      boxStyle: null,
+      maskStyle: plainStyle(0xff0000),
+      detectionSource: {
+        getVersion: () => version,
+        loadFrames: async () => [frame],
+      },
+      renderPreparation: {
+        mode: RenderPreparationMode.MainThread,
+        onDiagnostics: (next: RenderPreparationDiagnostics) => {
+          diagnostics = next;
+        },
+      },
+      interaction: {
+        filter: options.filter,
+        onPointerPress: ({ pick }: { pick: Pick }) => {
+          presses.push(pick);
+          return "handled" as const;
+        },
+        onHover: (pick: Pick) => {
+          hovers.push(pick);
+        },
+      },
+    });
+    /** The status of the mask artifact on screen, from preparation diagnostics. */
+    const status = () =>
+      diagnostics?.artifacts.find(
+        (artifact) => artifact.kind === RenderPreparationArtifactKind.MaskFrame,
+      )?.activeFrame?.status;
+    const ordered = options.maskOrder === "detection";
+    const prepared = async (masks = 2) => {
+      await vi.waitFor(() => {
+        expect(status()).toBe(RenderPreparationArtifactFrameStatus.Prepared);
+        if (ordered) expect(drawnMasks()).toBe(masks);
+      });
+    };
+    await prepared();
+    return {
+      renderer,
+      prepared,
+      expectPending() {
+        expect(status()).toBe(RenderPreparationArtifactFrameStatus.Pending);
+        if (ordered) expect(drawnMasks()).toBe(0);
+      },
+      press(point: { x: number; y: number }, button = 0) {
+        send("pointerdown", point, button);
+        send("pointerup", point, button);
+        return presses.at(-1) ?? null;
+      },
+      hover(point: { x: number; y: number }) {
+        send("pointermove", point);
+        return hovers.at(-1) ?? null;
+      },
+      async moveUnder() {
+        version += 1;
+        frame = frameAt(version);
+        await renderer.refresh();
+      },
+    };
+  }
+  type Scene = Awaited<ReturnType<typeof scene>>;
+  const ids = (picks: readonly Pick[]) =>
+    picks.map((pick) => pick?.detection.id ?? null);
+  const pressEverywhere = (s: Scene) =>
+    Object.fromEntries(
+      Object.entries(AT).map(([name, point]) => [name, s.press(point)]),
+    );
+
+  it("picks a moved mask while it is prepared, as it does once prepared", async () => {
+    const s = await scene();
+    try {
+      expect(ids([s.press(AT.oldUnder), s.press(AT.overlap)])).toEqual([
+        "under",
+        "over",
+      ]);
+      await s.moveUnder();
+      s.expectPending();
+      const pending = pressEverywhere(s);
+      await s.prepared();
+      const ready = pressEverywhere(s);
+      for (const picks of [pending, ready]) {
+        expect(
+          Object.fromEntries(
+            Object.entries(picks).map(([name, pick]) => [
+              name,
+              pick?.detection.id ?? null,
+            ]),
+          ),
+        ).toEqual(VERSION_1_PICKS);
+        expect(picks.newUnder?.detection).toMatchObject({
+          className: "v1",
+          mask: { counts: UNDER_1.counts },
+        });
+      }
+    } finally {
+      s.renderer.destroy();
+    }
+  });
+
+  it("answers a right-click and hovers right after a style change", async () => {
+    const s = await scene();
+    try {
+      await s.moveUnder();
+      await s.prepared();
+      s.renderer.setPresentation({ maskStyle: plainStyle(0x00ff00) });
+      s.hover(AT.empty);
+      s.expectPending();
+      const gestures = () => [
+        s.press(AT.newUnder, 2),
+        s.hover(AT.hole),
+        s.hover(AT.empty),
+        s.hover(AT.overlap),
+      ];
+      expect(ids(gestures())).toEqual(["under", "under", null, "over"]);
+      await s.prepared();
+      s.hover(AT.empty);
+      expect(ids(gestures())).toEqual(["under", "under", null, "over"]);
+    } finally {
+      s.renderer.destroy();
+    }
+  });
+
+  it("picks the mask beneath a hidden one while prepared and once prepared", async () => {
+    const s = await scene();
+    try {
+      s.renderer.setPresentation({
+        visibility: { hiddenDetectionIds: ["over"] },
+      });
+      s.expectPending();
+      expect(s.press(AT.overlap)?.detection.id).toBe("under");
+      await s.prepared(1);
+      expect(s.press(AT.overlap)?.detection.id).toBe("under");
+    } finally {
+      s.renderer.destroy();
+    }
+  });
+
+  it("applies interaction.filter while prepared and once prepared", async () => {
+    const s = await scene({
+      maskOrder: "detection",
+      filter: (detection) => detection.id !== "over",
+    });
+    try {
+      await s.moveUnder();
+      s.expectPending();
+      expect(ids([s.press(AT.overlap), s.press(AT.hole)])).toEqual([
+        "under",
+        "under",
+      ]);
+      await s.prepared();
+      expect(ids([s.press(AT.overlap), s.press(AT.hole)])).toEqual([
+        "under",
+        "under",
+      ]);
+    } finally {
+      s.renderer.destroy();
+    }
+  });
+
+  it("keeps the default mask order picking nothing while prepared", async () => {
+    const s = await scene({});
+    try {
+      expect(s.press(AT.overlap)?.detection.id).toBe("over");
+      await s.moveUnder();
+      s.expectPending();
+      expect(s.press(AT.overlap)).toBeNull();
+      await s.prepared();
+      expect(s.press(AT.overlap)?.detection.id).toBe("over");
+    } finally {
+      s.renderer.destroy();
+    }
   });
 });
 

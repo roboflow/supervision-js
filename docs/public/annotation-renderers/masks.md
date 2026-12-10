@@ -94,6 +94,8 @@ Higher `Detection.zIndex` draws in front. Missing values use the detection's
 frame index, and equal values follow frame order. Each mask preserves its own
 coverage, so transparent overlaps reveal lower detections and holes remain
 transparent. `preferTopmost` makes pointer picking follow this same stack.
+After a style or detection change, masks are prepared again. Meanwhile a press,
+a right-click or a hover still picks them, as it will once they are drawn.
 Labels and interaction overlays keep their established positions above it.
 
 This mode retains independent cropped mask coverage and one active texture per

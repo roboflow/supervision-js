@@ -110,9 +110,11 @@ export interface PixiLabelLayer {
   } | null;
   /** Whether a visible label depends on where the viewport is. */
   keepsLabelsWithin(): boolean;
+  /** The topmost label hit under the point that `accept`, when given, takes. */
   pickDetectionAtPoint(
     point: DetectionPickPoint,
     mediaTime: number,
+    accept?: (pick: DetectionPickResult) => boolean,
   ): DetectionPickResult | null;
   destroy(): void;
 }
@@ -735,34 +737,36 @@ export function createPixiLabelLayer({
 
     keepsLabelsWithin,
 
-    pickDetectionAtPoint(point, mediaTime) {
+    pickDetectionAtPoint(point, mediaTime, accept) {
       const frame = detectionTimeline.selectFrame(mediaTime);
       if (!frame) return null;
-      const hit = [...hitRects].reverse().find((rect) => {
+      for (let index = hitRects.length - 1; index >= 0; index -= 1) {
+        const rect = hitRects[index]!;
         const detection = frame.detections[rect.detectionIndex];
-        return (
-          detection &&
-          entriesByDetectionKey.get(
+        if (
+          !detection ||
+          !entriesByDetectionKey.get(
             detectionKey(detection, rect.detectionIndex),
-          )?.label.visible &&
-          point.x >= rect.x &&
-          point.x <= rect.x + rect.width &&
-          point.y >= rect.y &&
-          point.y <= rect.y + rect.height
-        );
-      });
-      const detection =
-        hit === undefined ? undefined : frame.detections[hit.detectionIndex];
-      return hit && detection
-        ? {
-            detection,
-            detectionIndex: hit.detectionIndex,
-            frame,
-            mediaTime,
-            point,
-            target: DetectionPickTarget.Label,
-          }
-        : null;
+          )?.label.visible ||
+          !(
+            point.x >= rect.x &&
+            point.x <= rect.x + rect.width &&
+            point.y >= rect.y &&
+            point.y <= rect.y + rect.height
+          )
+        )
+          continue;
+        const pick = {
+          detection,
+          detectionIndex: rect.detectionIndex,
+          frame,
+          mediaTime,
+          point,
+          target: DetectionPickTarget.Label,
+        };
+        if (!accept || accept(pick)) return pick;
+      }
+      return null;
     },
 
     destroy() {

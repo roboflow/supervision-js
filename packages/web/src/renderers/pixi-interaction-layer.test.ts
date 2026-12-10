@@ -3184,6 +3184,51 @@ describe("pixi interaction layer", () => {
     },
   );
 
+  it.each([undefined, "contained"] as const)(
+    "leaves what interaction.filter rejects out of the marquee (mode %s)",
+    (mode) => {
+      const layer = createPixiInteractionLayer({
+        Container: FakeContainer as never,
+        Rectangle: FakeRectangle as never,
+        canInteract: () => true,
+        detectionTimeline: createTimeline({
+          ...frame,
+          detections: [
+            { id: "rejected", rect: { x: 30, y: 30, width: 20, height: 20 } },
+            { id: "kept", rect: { x: 70, y: 30, width: 20, height: 20 } },
+          ],
+        }),
+        interaction: {
+          filter: (detection) => detection.id !== "rejected",
+          marqueeSelectionMode: mode,
+          mode: MediaInteractionMode.Always,
+          multiSelect: true,
+        },
+      });
+      const display = layer.createDisplay({
+        width: 160,
+        height: 80,
+      }) as FakeContainer;
+      layer.drawFrame(frame.mediaTime);
+      for (const [type, x, y] of [
+        ["pointerdown", 5, 5],
+        ["globalpointermove", 120, 70],
+        ["pointerup", 120, 70],
+      ] as const)
+        display.emit(
+          type,
+          createPointerEvent(display, x, y, {
+            button: 0,
+            pointerId: 1,
+            shiftKey: true,
+          }),
+        );
+      expect(
+        layer.getState().selectedPicks.map((pick) => pick.detection.id),
+      ).toEqual(["kept"]);
+    },
+  );
+
   it("previews a dragged keypoint at the pointer before the gesture commits", () => {
     const onCommit = vi.fn();
     const editingEngine = createAnnotationEditingEngine({

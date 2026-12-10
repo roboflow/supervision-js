@@ -145,6 +145,7 @@ export function createPixiInteractionLayer(options: {
   readonly pickLabelDetectionAtPoint?: (
     point: DetectionPickPoint,
     mediaTime: number,
+    accept?: (pick: DetectionPickResult) => boolean,
   ) => DetectionPickResult | null;
   readonly editingEngine?: AnnotationEditingEngine;
   readonly getViewportScale?: () => number;
@@ -635,7 +636,11 @@ export function createPixiInteractionLayer(options: {
       suppressedTap = press?.input ?? toPointerInput(event, getPoint(event));
       const nextPicks = activeFrame.detections.flatMap(
         (detection, detectionIndex) => {
-          if (!canPickDetection(detection)) return [];
+          if (
+            !canPickDetection(detection) ||
+            options.interaction.filter?.(detection, detectionIndex) === false
+          )
+            return [];
           const rect = getDetectionRect(detection);
           if (
             !rect ||
@@ -803,9 +808,20 @@ export function createPixiInteractionLayer(options: {
     if (!isMediaPoint(point)) return null;
     const pickPoint = { x: point.x, y: point.y };
 
+    const filter = options.interaction.filter;
+    // A label the filter rejects lets the next label under the point answer.
+    // One whose detection is not in the active frame is left to the check below.
     const labelPick = options.pickLabelDetectionAtPoint?.(
       pickPoint,
       currentMediaTime,
+      filter &&
+        ((pick) => {
+          const activePick = rebaseDetectionPickToFrame(pick, activeFrame);
+          return (
+            !activePick ||
+            filter(activePick.detection, activePick.detectionIndex) !== false
+          );
+        }),
     );
     const activeLabelPick = rebaseDetectionPickToFrame(
       labelPick ?? null,
