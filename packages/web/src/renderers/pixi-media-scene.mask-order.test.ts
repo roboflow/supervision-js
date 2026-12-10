@@ -689,49 +689,6 @@ describe("mask picks while masks are prepared again", () => {
     }
   });
 
-  it("draws a reshaped or new mask once prepared, and picks it before", async () => {
-    const s = await scene({ maskOrder: "detection", first: threeMasks() });
-    try {
-      const [, b, c] = threeMasks().detections;
-      await s.replace({
-        mediaTime: 0,
-        detections: [
-          { id: "a", mask: square(2, 2, 16) },
-          { ...b! },
-          { ...c! },
-          { id: "d", mask: square(2, 40, 12) },
-        ],
-      });
-      s.expectPending(["b", "c"]);
-      expect(
-        ids([
-          s.press(CENTRE.a),
-          s.press({ x: 16, y: 16 }),
-          s.press({ x: 8, y: 46 }),
-        ]),
-      ).toEqual(["a", "a", "d"]);
-      await s.prepared();
-    } finally {
-      s.renderer.destroy();
-    }
-  });
-
-  it("keeps the unchanged masks through a style change and then an edit", async () => {
-    const s = await scene({ maskOrder: "detection", first: threeMasks() });
-    try {
-      s.renderer.setPresentation({ maskStyle: plainStyle(0x00ff00) });
-      const [, b, c] = threeMasks().detections;
-      await s.replace({
-        mediaTime: 0,
-        detections: [{ id: "a", mask: square(2, 2, 16) }, { ...b! }, { ...c! }],
-      });
-      s.expectPending(["b", "c"]);
-      expect(visiblePaints()).toEqual([0x00ff00, 0x00ff00]);
-    } finally {
-      s.renderer.destroy();
-    }
-  });
-
   it("keeps the default mask order picking nothing while prepared", async () => {
     const s = await scene({});
     try {

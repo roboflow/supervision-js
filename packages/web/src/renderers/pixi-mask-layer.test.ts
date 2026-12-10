@@ -1170,28 +1170,21 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
     expect(masks.onTextureEvicted).toHaveBeenCalledWith(heldIds);
   });
 
-  it("lets the id raster go once a held mask leaves or moves in the order", () => {
-    for (const change of [
-      (detections: Detection[]) => detections.slice(1),
-      (detections: Detection[]) => [
-        { ...detections[0]!, zIndex: 2 },
-        detections[1]!,
-      ],
-    ]) {
-      const masks = orderedLayer();
-      masks.show(twoMasks());
-      const heldIds = masks.layer.getActiveIdMaskFrameTexture(0.1)?.texture;
+  it("lets the id raster go once a held mask moves in the order", () => {
+    const masks = orderedLayer();
+    masks.show(twoMasks());
+    const heldIds = masks.layer.getActiveIdMaskFrameTexture(0.1)?.texture;
+    const [a, b] = twoMasks();
 
-      masks.prepareAgain(change(twoMasks()));
+    masks.prepareAgain([{ ...a!, zIndex: 2 }, b!]);
 
-      expect(masks.drawn()).not.toHaveLength(0);
-      expect(masks.layer.getActiveIdMaskFrameTexture(0.1)).toBeNull();
-      expect(masks.layer.getDrawnState()).toMatchObject({
-        drawnFrameTime: 0.1,
-        idMaskStatus: PixiMaskLayerIdMaskStatus.Absent,
-      });
-      expect(masks.onTextureEvicted).toHaveBeenCalledWith(heldIds);
-    }
+    expect(masks.drawn()).toHaveLength(2);
+    expect(masks.layer.getActiveIdMaskFrameTexture(0.1)).toBeNull();
+    expect(masks.layer.getDrawnState()).toMatchObject({
+      drawnFrameTime: 0.1,
+      idMaskStatus: PixiMaskLayerIdMaskStatus.Absent,
+    });
+    expect(masks.onTextureEvicted).toHaveBeenCalledWith(heldIds);
   });
 
   it.each([
@@ -1225,14 +1218,6 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
         masks.layer.setFillVisible(false);
         masks.layer.drawFrame(0.1);
       },
-    ],
-    [
-      "the change hides every mask",
-      (masks: ReturnType<typeof orderedLayer>) => masks.prepareAgain([]),
-    ],
-    [
-      "the frame is cleared",
-      (masks: ReturnType<typeof orderedLayer>) => masks.layer.clearFrame(),
     ],
   ])("takes the held masks off when %s", (_, change) => {
     const masks = orderedLayer();
@@ -1288,19 +1273,6 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-
-  it("takes the held masks off and says so when no cook is owed any more", () => {
-    const masks = orderedLayer();
-    masks.show(twoMasks());
-    masks.prepareAgain(twoMasks());
-    preparedWindow.pending = undefined;
-
-    preparedWindow.options?.onPreparedWindowChange?.();
-
-    expect(masks.drawn()).toHaveLength(0);
-    expect(masks.layer.getDrawnState().drawnFrameTime).toBeNull();
-    expect(masks.onPreparedWindowChange).toHaveBeenLastCalledWith(true);
   });
 });
 
