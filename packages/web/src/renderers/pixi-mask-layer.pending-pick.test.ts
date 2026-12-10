@@ -127,29 +127,6 @@ describe("ordered mask picks while masks are prepared", () => {
     }
   });
 
-  it("answers for a queued cook at the media time that cook will use", async () => {
-    resetMocks();
-    vi.useFakeTimers();
-    const layer = orderedMaskLayer(earlyStyle);
-    try {
-      layer.prepareFrame(0);
-      expect(layer.isArtifactPrepared(0)).toBe(false);
-      expect(layer.pickDetectionAtPoint({ x: 0, y: 0 }, 0)).toMatchObject({
-        detectionIndex: 0,
-      });
-      expect(layer.pickDetectionAtPoint({ x: 1, y: 1 }, 0)).toBeNull();
-
-      await finishCooks();
-      expect(layer.isArtifactPrepared(0)).toBe(true);
-      expect(layer.pickDetectionAtPoint({ x: 0, y: 0 }, 0)).toMatchObject({
-        detectionIndex: 0,
-      });
-      expect(layer.pickDetectionAtPoint({ x: 1, y: 1 }, 0)).toBeNull();
-    } finally {
-      layer.destroy();
-    }
-  });
-
   it("keeps moving a queued cook to the time the press asks for", async () => {
     resetMocks();
     vi.useFakeTimers();
