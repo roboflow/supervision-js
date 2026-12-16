@@ -533,13 +533,13 @@ function drawCreatingPolygon(
         viewportScale,
       ),
     );
-  graphics
-    .circle(
-      first.x,
-      first.y,
-      resolveScreenLength(CREATION_CLOSE_DOT_RADIUS, viewportScale),
-    )
-    .fill({ alpha: 1, color: highlightColor });
+  // The first vertex keeps its shape inside the round close zone.
+  drawHandleShape(
+    graphics,
+    draft.vertexShape,
+    first,
+    resolveScreenLength(CREATION_CLOSE_DOT_RADIUS, viewportScale),
+  ).fill({ alpha: 1, color: highlightColor });
 }
 
 /** A disc, or a square as wide as that disc, centered on the point. */
