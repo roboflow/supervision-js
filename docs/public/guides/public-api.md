@@ -463,6 +463,8 @@ clicked vertex while keeping at least three polygon or two polyline vertices,
 and `vertexInsertion: "edge"`, which lets a press anywhere along an edge insert
 a vertex: a click inserts it at the closest point on the edge, and a drag
 places it under the pointer. Both apply only while no creation tool is set.
+A vertex, like a keypoint, moves with the first pixel of travel, so a short
+nudge moves it and never counts as a click.
 
 Use `interaction.onPointerPress` when a host gesture needs the renderer's
 resolved target before selection or editing begins. It receives normalized

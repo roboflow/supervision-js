@@ -1679,6 +1679,21 @@ describe("annotation editing engine", () => {
       { x: 0, y: 100 },
     ]);
 
+    // A nudge shorter than the click distance moves the vertex too, as in
+    // other annotation tools, instead of deleting it as a click would.
+    onCommit.mockClear();
+    const nudged = { ...square, id: "nudged" };
+    expect(
+      click(engine, nudged, { x: 100, y: 100 }, { x: 103, y: 100 })?.id,
+    ).toBe("vertex-2");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit.mock.lastCall?.[0].polygon.points).toEqual([
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 103, y: 100 },
+      { x: 0, y: 100 },
+    ]);
+
     // The band is a few screen pixels wide at any zoom; inside it, the body
     // still moves.
     expect(click(engine, square, { x: 25, y: 8 })).toBeUndefined();
@@ -1722,7 +1737,7 @@ describe("annotation editing engine", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("moves a keypoint with the first pixel of movement but keeps box handles still", () => {
+  it("moves a keypoint or a vertex with the first pixel of movement but keeps box handles still", () => {
     const onCommit = vi.fn();
     const engine = createAnnotationEditingEngine({ onCommit });
     const detection = {
@@ -1765,6 +1780,37 @@ describe("annotation editing engine", () => {
       y: 20,
     });
 
+    // A polygon vertex is placed the same way.
+    const polygon = {
+      id: "polygon-1",
+      polygon: {
+        points: [
+          { x: 0, y: 0 },
+          { x: 50, y: 0 },
+          { x: 50, y: 50 },
+        ],
+      },
+    };
+    const vertexHandle = getAnnotationHandles(polygon).find(
+      (handle) => handle.id === "vertex-1",
+    )!;
+    engine.beginHandleDrag(polygon, vertexHandle, {
+      point: { x: 50, y: 0 },
+      timestamp: 50,
+      pointerId: 1,
+    });
+    engine.pointerMove({ point: { x: 51, y: 0 }, timestamp: 66, pointerId: 1 });
+    expect(engine.getState().preview?.polygon?.points[1]).toEqual({
+      x: 51,
+      y: 0,
+    });
+    engine.pointerUp({ point: { x: 51, y: 0 }, timestamp: 82, pointerId: 1 });
+    expect(onCommit).toHaveBeenCalledTimes(2);
+    expect(onCommit.mock.calls[1]![0].polygon.points[1]).toEqual({
+      x: 51,
+      y: 0,
+    });
+
     // A box handle still needs the click threshold before it resizes.
     engine.beginHandleDrag(detection, boxHandle, {
       point: boxHandle.point,
@@ -1775,7 +1821,7 @@ describe("annotation editing engine", () => {
     engine.pointerMove({ point: nudge, timestamp: 116, pointerId: 1 });
     expect(engine.getState().preview).toBeNull();
     engine.pointerUp({ point: nudge, timestamp: 132, pointerId: 1 });
-    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledTimes(2);
   });
 
   it("moves a whole skeleton without changing its shape", () => {

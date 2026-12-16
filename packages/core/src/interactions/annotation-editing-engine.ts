@@ -145,11 +145,15 @@ export function createAnnotationEditingEngine(
         case "resize": {
           // A click on a handle is not a drag: a keypoint tapped to open its
           // menu must not snap to the pointer, so nothing previews or commits
-          // until the pointer travels. A keypoint is placed pixel by pixel, so
-          // any movement drags it; other handles wait for the move threshold.
+          // until the pointer travels. Keypoints and path vertices are placed
+          // pixel by pixel, so any movement drags them. A short nudge then
+          // moves a vertex instead of counting as a click that deletes it.
+          // Other handles wait for the move threshold.
+          const { kind } = gesture.handle;
           const moved =
             gesture.moved ||
-            (gesture.handle.kind === AnnotationHandleKind.Keypoint
+            (kind === AnnotationHandleKind.Keypoint ||
+            kind === AnnotationHandleKind.Vertex
               ? input.point.x !== gesture.start.point.x ||
                 input.point.y !== gesture.start.point.y
               : exceedsMoveThreshold(gesture.start, input));
