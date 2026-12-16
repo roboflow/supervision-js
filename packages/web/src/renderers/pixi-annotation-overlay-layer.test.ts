@@ -26,6 +26,7 @@ function createGraphicsMock() {
     lineTo: vi.fn(),
     moveTo: vi.fn(),
     poly: vi.fn(),
+    rect: vi.fn(),
     roundRect: vi.fn(),
     stroke: vi.fn(),
   };
@@ -34,6 +35,7 @@ function createGraphicsMock() {
     graphics.arc,
     graphics.fill,
     graphics.poly,
+    graphics.rect,
     graphics.roundRect,
     graphics.stroke,
   ]) {
@@ -544,6 +546,108 @@ describe("Pixi annotation overlay presentation", () => {
     expect(graphics.lineTo).not.toHaveBeenCalledWith(10, 10);
   });
 
+  it("draws square path vertices while drawing and when selected", () => {
+    const placed = [
+      { x: 10, y: 10 },
+      { x: 40, y: 10 },
+      { x: 40, y: 40 },
+    ];
+    const draft = {
+      id: "draft-polygon",
+      polygon: { points: [...placed, { x: 60, y: 60 }] },
+      rect: { height: 50, width: 50, x: 35, y: 35 },
+    };
+    const stroke = { alpha: 1, color: 0xff0056, width: 2 };
+    const drawing = createGraphicsMock();
+    const creating = createPixiAnnotationOverlayLayer(
+      {
+        getState: () => ({
+          activeDetectionId: null,
+          activeHandleId: null,
+          kind: AnnotationGestureStateKind.Creating,
+          pointerId: 1,
+          preview: draft,
+        }),
+        hasCreationTool: () => true,
+      } as never,
+      {
+        editingPreview: {
+          closeZoneStroke: { alpha: 1, color: 0x22c55e, width: 2 },
+          draftVertexFill: { alpha: 1, color: 0xffffff },
+          draftVertexShape: "square",
+          stroke,
+        },
+      },
+    );
+    creating.attachGraphics(drawing as never);
+    creating.draw({
+      frame: undefined,
+      marquee: null,
+      mediaHeight: 100,
+      mediaWidth: 100,
+      now: 0,
+      pointer: null,
+      selectedDetectionIds: [],
+      viewportScale: 2,
+    });
+
+    // A 6 px radius at 2x zoom is a 6 media px square around each vertex.
+    expect(drawing.rect).toHaveBeenCalledTimes(placed.length);
+    expect(drawing.rect).toHaveBeenCalledWith(7, 7, 6, 6);
+    expect(drawing.circle).not.toHaveBeenCalledWith(10, 10, 3);
+
+    // A polyline: three vertices and two edge midpoints, so each paint's
+    // count says which handles it went to.
+    const path = {
+      className: "road",
+      id: "path-1",
+      polyline: { points: placed },
+      rect: { height: 30, width: 30, x: 25, y: 25 },
+    };
+    const selecting = createGraphicsMock();
+    const selected = createPixiAnnotationOverlayLayer(undefined, {
+      selectionHandle: {
+        fill: { alpha: 1, color: 0xff7f7f },
+        stroke: { alpha: 1, color: 0xff0000, width: 1.5 },
+        vertexFill: { alpha: 1, color: 0xffffff },
+        vertexShape: "square",
+        vertexStroke: { alpha: 1, color: 0x111827, width: 1.5 },
+      },
+    });
+    selected.attachGraphics(selecting as never);
+    selected.draw({
+      frame: { detections: [path], mediaTime: 0 },
+      marquee: null,
+      mediaHeight: 100,
+      mediaWidth: 100,
+      now: 0,
+      pointer: null,
+      selectedDetectionIds: ["path-1"],
+      viewportScale: 1,
+    });
+
+    // Vertices: white squares with the dark outline.
+    const vertexRadius = getAnnotationHandles(path, 1)[0]!.radius;
+    expect(selecting.rect).toHaveBeenCalledTimes(placed.length);
+    expect(selecting.rect).toHaveBeenCalledWith(
+      10 - vertexRadius,
+      10 - vertexRadius,
+      vertexRadius * 2,
+      vertexRadius * 2,
+    );
+    expect(
+      selecting.fill.mock.calls.filter(([fill]) => fill.color === 0xffffff),
+    ).toHaveLength(placed.length);
+    expect(
+      selecting.stroke.mock.calls.filter(([value]) => value.color === 0x111827),
+    ).toHaveLength(placed.length);
+    // The edge midpoints keep the handle fill and stay discs.
+    expect(selecting.circle).toHaveBeenCalledTimes(placed.length - 1);
+    expect(
+      selecting.fill.mock.calls.filter(([fill]) => fill.color === 0xff7f7f),
+    ).toHaveLength(placed.length - 1);
+  });
+
   it("highlights the first polygon vertex when the cursor can close it", () => {
     const graphics = createGraphicsMock();
     const preview = {
@@ -595,6 +699,31 @@ describe("Pixi annotation overlay presentation", () => {
       alpha: 1,
       color: 0x22c55e,
     });
+    expect(graphics.circle).toHaveBeenCalledWith(10, 10, 6);
+
+    // A square first vertex stays square inside the round close zone.
+    const squares = createGraphicsMock();
+    const square = createPixiAnnotationOverlayLayer(engine as never, {
+      editingPreview: {
+        closeZoneStroke: { alpha: 1, color: 0x22c55e, width: 2 },
+        draftVertexShape: "square",
+        stroke: { alpha: 1, color: 0xff0056, width: 2 },
+      },
+    });
+    square.attachGraphics(squares as never);
+    square.draw({
+      frame: undefined,
+      marquee: null,
+      mediaHeight: 100,
+      mediaWidth: 100,
+      now: 0,
+      pointer: null,
+      selectedDetectionIds: [],
+      viewportScale: 1,
+    });
+    expect(squares.rect).toHaveBeenCalledWith(4, 4, 12, 12);
+    expect(squares.circle).toHaveBeenCalledWith(10, 10, 8);
+    expect(squares.circle).not.toHaveBeenCalledWith(10, 10, 6);
   });
 
   it("draws a move preview in place of the hidden source and moves the handles with it", () => {
