@@ -18,7 +18,13 @@ const reactNativeExampleSourceDir = path.join(
   "examples/react-native/src",
 );
 
-const publishedPackages = ["core", "react-native", "video-engine", "web"];
+const publishedPackages = [
+  "core",
+  "react-native",
+  "trackers",
+  "video-engine",
+  "web",
+];
 const videoEngineWorkspace = "supervision-js-web-video-engine";
 const videoEngineEntry = "supervision/web-video-engine";
 // The workspace name resolves inside this repository and nowhere else, and
@@ -428,16 +434,18 @@ test("React Native example keeps frame worklets and renderer ownership in the pa
 
 test("published packages declare every package their source imports", async () => {
   const failures = [];
-  const internalPackages = await listInternalWorkspacePackages();
+  const workspacePackages = await listWorkspacePackages();
 
   for (const name of publishedPackages) {
     const packageDir = path.join(rootDir, "packages", name);
     const manifest = JSON.parse(
       await readFile(path.join(packageDir, "package.json"), "utf8"),
     );
-    // A private workspace package is never published, so a published package
-    // cannot resolve one at install time and must inline it at build time
-    // instead. Declaring it would ship a manifest npm cannot satisfy.
+    // A workspace package a published package lists as a devDependency is a
+    // build-time input inlined into its output: core bundles the trackers,
+    // even though the trackers are also published on their own. A private
+    // workspace is never published, so a package cannot resolve one at
+    // install time and must inline it this way.
     const declared = new Set([
       // A package always resolves its own name, which is how the browser
       // package reaches the engine subpath it publishes.
@@ -446,7 +454,7 @@ test("published packages declare every package their source imports", async () =
       ...Object.keys(manifest.peerDependencies ?? {}),
       ...Object.keys(manifest.optionalDependencies ?? {}),
       ...Object.keys(manifest.devDependencies ?? {}).filter((dependency) =>
-        internalPackages.has(dependency),
+        workspacePackages.has(dependency),
       ),
     ]);
     const files = await listSourceFilesWithoutTests(
@@ -469,7 +477,7 @@ test("published packages declare every package their source imports", async () =
   assert.deepEqual(failures, []);
 });
 
-async function listInternalWorkspacePackages() {
+async function listWorkspacePackages() {
   const entries = await readdir(path.join(rootDir, "packages"), {
     withFileTypes: true,
   });
@@ -487,9 +495,7 @@ async function listInternalWorkspacePackages() {
       ),
     );
 
-    if (manifest.private === true) {
-      names.add(manifest.name);
-    }
+    names.add(manifest.name);
   }
 
   return names;
