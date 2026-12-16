@@ -470,8 +470,12 @@ a vertex: a click inserts it at the closest point on the edge, and a drag
 places it under the pointer. Edge insertion applies only while no creation
 tool is set. A vertex click deletes with a creation tool set too: the selected
 vertex takes the press ahead of the tool, so the click places no point.
-A vertex, like a keypoint, moves with the first pixel of travel, so a short
-nudge moves it and never counts as a click.
+Every handle (a vertex, a keypoint, an edge's midpoint, a box corner or side,
+and a rotation handle) moves with the first pixel of travel, so a short nudge
+moves it and never counts as a click. Moving a whole shape still waits for the
+pointer to travel 4 pixels, so a click on a shape never moves it. Pass
+`viewportScale` to `createAnnotationEditingEngine()` to measure those pixels on
+screen; without it they are media pixels.
 
 Use `interaction.onPointerPress` when a host gesture needs the renderer's
 resolved target before selection or editing begins. It receives normalized

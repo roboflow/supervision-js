@@ -160,8 +160,8 @@ export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions 
   readonly viewportScale?: () => number;
   /**
    * What a click on a polygon or polyline vertex does: a press released
-   * where it started. A vertex moves with the first pixel of travel, as a
-   * keypoint does, so a short nudge never counts as a click. `"none"`, the
+   * where it started. A vertex moves with the first pixel of travel, as
+   * every handle does, so a short nudge never counts as a click. `"none"`, the
    * default, leaves the geometry unchanged. `"delete"` removes the vertex as `deleteVertex()`
    * does, keeping at least three polygon or two polyline vertices. Keypoints
    * are not vertices. It applies while a creation tool is set too: a press on
