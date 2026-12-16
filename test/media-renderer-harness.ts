@@ -313,7 +313,7 @@ vi.mock("pixi.js", () => {
     style = {};
     update = vi.fn();
 
-    constructor(options: unknown) {
+    constructor(readonly options: unknown) {
       pixiMock.bufferImageSourceOptions.push(options);
     }
   }

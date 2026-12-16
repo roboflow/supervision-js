@@ -349,9 +349,12 @@ vi.mock("pixi.js", async (importOriginal) => {
   class Mesh {
     alpha = 1;
     destroy = vi.fn();
+    position = { set: vi.fn() };
     removeFromParent = vi.fn();
+    scale = { set: vi.fn() };
     shader: unknown;
     visible = true;
+    zIndex = 0;
 
     constructor(options: { shader: unknown }) {
       this.shader = options.shader;
@@ -1851,6 +1854,63 @@ describe("push-presented Pixi scene", () => {
       activeDetectionFrameTime: 1,
     });
   });
+
+  for (const maskOrder of [undefined, "detection"] as const) {
+    it(`takes a mask off while its frame is prepared again (${maskOrder ?? "dense"} order)`, async () => {
+      const frame = {
+        mediaTime: 1,
+        detections: [
+          {
+            mask: {
+              counts: encodeCompressedRleCounts([0, 64]),
+              encoding: DetectionMaskEncoding.CompressedRle,
+              height: 8,
+              width: 8,
+            },
+          },
+        ],
+      };
+      const detectionTimeline = createBufferedDetectionTimeline({
+        source: createArrayDetectionFrameSource([frame]),
+      });
+      const onPresentationUpdate = vi.fn();
+      const channel = createChannel();
+      const { createPixiMediaScene } = await import("./pixi-media-scene");
+      const scene = await createPixiMediaScene({
+        ...createSceneOptions(channel.channel),
+        detectionTimeline,
+        maskOrder,
+        maskStyle: new BaseMaskStyle(),
+        onPresentationUpdate,
+      });
+      try {
+        scene.initializeMedia({ height: 240, width: 320 });
+        await detectionTimeline.prepare(1);
+        await scene.waitForRenderPreparation?.(1, {
+          enabled: true,
+          resumeAtSeconds: 0,
+          stopBelowSeconds: 0,
+        });
+        channel.present(presentedFrame(1000));
+        expect(onPresentationUpdate.mock.lastCall?.[0].drawnMaskFrameTime).toBe(
+          1,
+        );
+
+        // Same detections, a style with no artifactKey: a new cook is owed.
+        scene.setPresentation(
+          { maskStyle: new BaseMaskStyle({ color: () => 0x123456 }) },
+          1,
+        );
+
+        expect(onPresentationUpdate.mock.lastCall?.[0].drawnMaskFrameTime).toBe(
+          null,
+        );
+      } finally {
+        scene.destroy();
+        detectionTimeline.destroy();
+      }
+    });
+  }
 
   it("keeps driving the ticker when the source has no frame channel", async () => {
     const { createPixiMediaScene } = await import("./pixi-media-scene");

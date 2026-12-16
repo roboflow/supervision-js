@@ -19,8 +19,11 @@ type Unit = {
   readonly renderer: ReturnType<typeof createPixiIdMaskShaderRenderer>;
   readonly texture: Texture;
   readonly mask: DetectionMask;
+  entry: PreparedPackedMaskCoverage;
   paint?: PixiIdMaskPaint;
   frameKey: string;
+  /** Where the frame it was last rendered from put it in the drawing order. */
+  rank: number;
 };
 
 /** Conservative reserve for known per-unit paint, CPU/GPU UBO, geometry and placeholder backing. */
@@ -44,7 +47,7 @@ export function createPixiOrderedMaskUnits(
 ) {
   const units = new Map<number, Unit>();
   options.container.sortableChildren = true;
-  return { render, hide, clear, releaseFrame };
+  return { render, repaint, hide, clear, releaseFrame };
 
   function render(
     frameKey: string,
@@ -84,6 +87,7 @@ export function createPixiOrderedMaskUnits(
       // Equal semantic coverage across immutable frame revisions can reuse the GPU
       // upload. Rebind its CPU view so the old prepared frame is not retained.
       unit.texture.source.resource = entry.data;
+      unit.entry = entry;
       const mesh = unit.renderer.mesh;
       mesh.position.set(
         (entry.x * options.mediaWidth) / entry.sourceWidth,
@@ -93,21 +97,97 @@ export function createPixiOrderedMaskUnits(
         (entry.width * options.mediaWidth) / entry.sourceWidth,
         (entry.height * options.mediaHeight) / entry.sourceHeight,
       );
-      mesh.zIndex =
-        (order[entry.detectionIndex] ?? entry.detectionIndex) * 2 + 0.5;
-      unit.paint = createPackedMaskPaint(
-        entry,
+      unit.rank = order[entry.detectionIndex] ?? entry.detectionIndex;
+      paintUnit(
+        unit,
+        unit.rank,
         instruction,
-        options.mediaWidth,
         viewportScale,
         opacity,
-        unit.paint,
+        pixelRatio,
       );
-      unit.renderer.render(unit.paint, unit.texture, pixelRatio);
     }
     for (const [key, unit] of units) {
       if (!retained.has(key)) destroyUnit(key, unit);
     }
+  }
+
+  /**
+   * Paints the units again while their frame is prepared again, from the masks
+   * that preparation works from. A unit stays drawn where one of those masks
+   * has its runs, in that detection's current paint and order. Every other
+   * unit is hidden, since a press there no longer picks it. Nothing is created
+   * or uploaded, so each unit still draws the coverage it was cooked with.
+   *
+   * `idsHold` says whether every unit stayed drawn at the detection index and
+   * order it was rendered with. Only then does an id raster of that cook still
+   * name the masks on screen and the owner of each overlap.
+   */
+  function repaint(
+    frame: DetectionFrame,
+    masks: readonly {
+      readonly detectionIndex: number;
+      readonly mask?: DetectionMask;
+      readonly visible?: boolean;
+    }[],
+    resolveInstruction: (
+      detectionIndex: number,
+    ) => MaskDrawInstruction | undefined,
+    viewportScale: number,
+    opacity: number,
+    pixelRatio: number,
+  ) {
+    const byRuns = new Map<string, number[]>();
+    for (const [key, unit] of units) {
+      const keys = byRuns.get(unit.mask.counts);
+      if (keys) keys.push(key);
+      else byRuns.set(unit.mask.counts, [key]);
+    }
+    const order = detectionRenderOrder(frame);
+    const shown = new Set<number>();
+    let idsHold = true;
+    for (const { detectionIndex, mask, visible } of masks) {
+      if (!mask || visible === false) continue;
+      const keys = byRuns.get(mask.counts);
+      const at =
+        keys?.findIndex((key) => sameMask(units.get(key)!.mask, mask)) ?? -1;
+      if (at < 0) continue;
+      const instruction = resolveInstruction(detectionIndex);
+      if (!instruction?.mask) continue;
+      const key = keys!.splice(at, 1)[0]!;
+      const unit = units.get(key)!;
+      const rank = order[detectionIndex] ?? detectionIndex;
+      if (key !== detectionIndex || rank !== unit.rank) idsHold = false;
+      shown.add(key);
+      paintUnit(unit, rank, instruction, viewportScale, opacity, pixelRatio);
+    }
+    for (const [key, unit] of units) {
+      if (!shown.has(key)) unit.renderer.hide();
+    }
+    return {
+      drawn: shown.size,
+      idsHold: idsHold && shown.size === units.size,
+    };
+  }
+
+  function paintUnit(
+    unit: Unit,
+    rank: number,
+    instruction: MaskDrawInstruction,
+    viewportScale: number,
+    opacity: number,
+    pixelRatio: number,
+  ) {
+    unit.renderer.mesh.zIndex = rank * 2 + 0.5;
+    unit.paint = createPackedMaskPaint(
+      unit.entry,
+      instruction,
+      options.mediaWidth,
+      viewportScale,
+      opacity,
+      unit.paint,
+    );
+    unit.renderer.render(unit.paint, unit.texture, pixelRatio);
   }
 
   function createUnit(
@@ -133,7 +213,7 @@ export function createPixiOrderedMaskUnits(
     });
     renderer.mesh.eventMode = "none";
     options.container.addChild(renderer.mesh);
-    return { renderer, texture, mask, frameKey };
+    return { renderer, texture, mask, entry, frameKey, rank: 0 };
   }
 
   function hide() {

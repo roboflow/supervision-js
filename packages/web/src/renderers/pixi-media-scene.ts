@@ -613,6 +613,7 @@ export async function createPixiMediaScene(
         maskStyle: initialMaskPreparationStyle,
         orderedContainer:
           options.maskOrder === "detection" ? retainedGeometry : undefined,
+        keepFrameWhilePrepared: !frameChannel,
         onPreparedWindowChange: handlePreparedWindowChange,
         onTextureEvicted: releaseMaskTextureBindings,
         renderPreparation: options.renderPreparation,
@@ -2526,6 +2527,7 @@ export async function createPixiMediaScene(
         maskStyle: preparationStyle,
         orderedContainer:
           options.maskOrder === "detection" ? retainedGeometry : undefined,
+        keepFrameWhilePrepared: !frameChannel,
         onPreparedWindowChange: handlePreparedWindowChange,
         onTextureEvicted: releaseMaskTextureBindings,
         renderPreparation: options.renderPreparation,
@@ -3072,20 +3074,22 @@ export async function createPixiMediaScene(
    * A cook landed, so what the window covers may have moved. A result for a
    * frame that is not on screen stays in the window; a window that reaches the
    * frame on screen gets there as a redraw of that frame, which is the only way
-   * anything a cook produced is ever drawn.
+   * anything a cook produced is ever drawn. Masks the mask layer took off the
+   * screen between draws need a render whether or not the window moved.
    */
-  function handlePreparedWindowChange() {
+  function handlePreparedWindowChange(masksLeft = false) {
     if (isPresenting || isDestroyed) {
       return;
     }
 
     if (
+      !masksLeft &&
       annotationWindow.getReadinessToken(currentMediaTime) === drawnReadiness
     ) {
       return;
     }
 
-    redrawAnnotationsNow();
+    redrawAnnotationsNow(masksLeft);
   }
 
   /** Redraws the frame on screen whether or not its readiness moved. */
