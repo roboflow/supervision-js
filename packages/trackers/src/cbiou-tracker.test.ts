@@ -39,6 +39,23 @@ describe("createCBIoUTracker", () => {
     ).toEqual([{ detectionIndex: 1, trackerId: 1 }]);
   });
 
+  it("assigns an ID on the spawn frame after the first when asked to", () => {
+    const options = { assignIdOnSpawn: true, minimumConsecutiveFrames: 1 };
+    const tracker = createCBIoUTracker(options);
+    const parity = createCBIoUTracker({ minimumConsecutiveFrames: 1 });
+    for (const engine of [tracker, parity])
+      engine.update([detection(0, 10)], 0);
+
+    const frame = [detection(0, 10), detection(1, 100)];
+    expect(tracker.update(frame, 1).assignments).toEqual([
+      { detectionIndex: 0, trackerId: 0 },
+      { detectionIndex: 1, trackerId: 1 },
+    ]);
+    expect(parity.update(frame, 1).assignments).toEqual([
+      { detectionIndex: 0, trackerId: 0 },
+    ]);
+  });
+
   it("uses buffered IoU to recover a fast-moving detection", () => {
     const buffered = createCBIoUTracker();
     const plain = createCBIoUTracker({

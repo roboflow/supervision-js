@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createSortTracker } from "./index";
+import {
+  createByteTrackTracker,
+  createCBIoUTracker,
+  createSortTracker,
+} from "./index";
 
 const detection = (
   detectionIndex: number,
@@ -35,6 +39,46 @@ describe("createSortTracker", () => {
       { detectionIndex: 0, trackerId: 0 },
     ]);
   });
+
+  it("assigns an ID on the spawn frame when asked to", () => {
+    const tracker = createSortTracker({
+      assignIdOnSpawn: true,
+      minimumConsecutiveFrames: 1,
+    });
+
+    tracker.update([detection(0, 10)], 0);
+    expect(
+      tracker.update([detection(0, 10), detection(1, 100)], 1).assignments,
+    ).toEqual([
+      { detectionIndex: 0, trackerId: 0 },
+      { detectionIndex: 1, trackerId: 1 },
+    ]);
+    expect(tracker.update([detection(0, 100)], 2).assignments).toEqual([
+      { detectionIndex: 0, trackerId: 1 },
+    ]);
+  });
+
+  it.each([
+    ["SORT", createSortTracker],
+    ["ByteTrack", createByteTrackTracker],
+    ["C-BIoU", createCBIoUTracker],
+  ])(
+    "%s keys a spawn-frame ID by the caller's detection index",
+    (_, create) => {
+      const tracker = create({
+        assignIdOnSpawn: true,
+        minimumConsecutiveFrames: 1,
+      });
+
+      // A caller that skipped a detection passes indexes that are not array positions.
+      expect(
+        tracker.update([detection(3, 10), detection(7, 100)], 0).assignments,
+      ).toEqual([
+        { detectionIndex: 3, trackerId: 0 },
+        { detectionIndex: 7, trackerId: 1 },
+      ]);
+    },
+  );
 
   it("keeps identity across motion and input-order changes", () => {
     const tracker = createSortTracker();

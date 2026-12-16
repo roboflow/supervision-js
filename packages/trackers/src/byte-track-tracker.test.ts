@@ -17,6 +17,20 @@ describe("createByteTrackTracker", () => {
     ]);
   });
 
+  it("assigns an ID on the spawn frame when asked to", () => {
+    const tracker = createByteTrackTracker({
+      assignIdOnSpawn: true,
+      minimumConsecutiveFrames: 1,
+    });
+
+    expect(tracker.update([detection(0, 10, 0.9)], 0).assignments).toEqual([
+      { detectionIndex: 0, trackerId: 0 },
+    ]);
+    expect(tracker.update([detection(0, 11, 0.9)], 1).assignments).toEqual([
+      { detectionIndex: 0, trackerId: 0 },
+    ]);
+  });
+
   it("never spawns a track from an unmatched low-confidence detection", () => {
     const tracker = createByteTrackTracker({ minimumConsecutiveFrames: 1 });
 
