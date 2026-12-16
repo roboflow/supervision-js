@@ -1849,6 +1849,22 @@ describe("annotation editing engine", () => {
     engine.pointerUp({ point: turn, timestamp: 182, pointerId: 1 });
     expect(onCommit).toHaveBeenCalledTimes(4);
 
+    // An edge midpoint inserts its vertex under the pointer after one pixel.
+    const midpoint = getAnnotationHandles(polygon).find(
+      (handle) => handle.kind === AnnotationHandleKind.AddVertex,
+    )!;
+    const below = { x: midpoint.point.x, y: midpoint.point.y + 1 };
+    engine.beginHandleDrag(polygon, midpoint, {
+      point: midpoint.point,
+      timestamp: 190,
+      pointerId: 1,
+    });
+    engine.pointerMove({ point: below, timestamp: 192, pointerId: 1 });
+    expect(engine.getState().preview?.polygon?.points).toContainEqual(below);
+    engine.pointerUp({ point: below, timestamp: 194, pointerId: 1 });
+    expect(onCommit).toHaveBeenCalledTimes(5);
+    expect(onCommit.mock.calls[4]![0].polygon.points).toContainEqual(below);
+
     // A whole shape waits for the move threshold, so a click that wobbles a
     // pixel never moves it.
     const pick = {
@@ -1870,7 +1886,41 @@ describe("annotation editing engine", () => {
     });
     expect(engine.getState().preview).toBeNull();
     engine.pointerUp({ point: { x: 31, y: 10 }, timestamp: 232, pointerId: 1 });
-    expect(onCommit).toHaveBeenCalledTimes(4);
+    expect(onCommit).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps a still press on a handle a click when the pointer is projected again", () => {
+    const onCommit = vi.fn();
+    const engine = createAnnotationEditingEngine({
+      onCommit,
+      viewportScale: () => 0.75,
+    });
+    const box = {
+      id: "box-1",
+      rect: { x: 120, y: 120, width: 100, height: 80 },
+    };
+    const east = getAnnotationHandles(box, 0.75).find(
+      (handle) => handle.id === "e",
+    )!;
+    // A viewport transform applied again with the same values projects the
+    // still pointer back a rounding error away from where it pressed.
+    engine.beginHandleDrag(box, east, {
+      point: { x: 173.33333333333331, y: 120 },
+      timestamp: 0,
+      pointerId: 1,
+    });
+    engine.pointerMove({
+      point: { x: 173.33333333333334, y: 120 },
+      timestamp: 16,
+      pointerId: 1,
+    });
+    expect(engine.getState().preview).toBeNull();
+    engine.pointerUp({
+      point: { x: 173.33333333333334, y: 120 },
+      timestamp: 32,
+      pointerId: 1,
+    });
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   it("moves a whole skeleton without changing its shape", () => {

@@ -25,6 +25,12 @@ import {
 } from "#interactions/annotation-handles";
 
 const MOVE_THRESHOLD = 4;
+/**
+ * Screen pixels a handle must travel to count as dragged. Far below any real
+ * pointer step, it only absorbs the rounding of a pointer projected again
+ * through an unchanged viewport.
+ */
+const HANDLE_MOVE_EPSILON = 0.001;
 const CLICK_CANCEL_MS = 250;
 const CLICK_CANCEL_DIAGONAL = 25;
 const CLOSE_ZONE_SCREEN_PX = 12;
@@ -150,8 +156,7 @@ export function createAnnotationEditingEngine(
           // then moves a vertex instead of counting as a click that deletes it.
           const moved =
             gesture.moved ||
-            input.point.x !== gesture.start.point.x ||
-            input.point.y !== gesture.start.point.y;
+            exceedsMoveThreshold(gesture.start, input, HANDLE_MOVE_EPSILON);
           const active = (gesture = { ...gesture, current: input, moved });
           if (moved) {
             const drag = resolveHandleDrag(active, input);
@@ -744,13 +749,14 @@ export function createAnnotationEditingEngine(
   function exceedsMoveThreshold(
     start: AnnotationPointerInput,
     input: AnnotationPointerInput,
+    screenPixels = MOVE_THRESHOLD,
   ) {
     return (
       Math.hypot(
         input.point.x - start.point.x,
         input.point.y - start.point.y,
       ) >=
-      MOVE_THRESHOLD / scale()
+      screenPixels / scale()
     );
   }
 
