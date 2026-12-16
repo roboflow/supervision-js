@@ -1,11 +1,17 @@
 # npm Release Operations
 
-This repository publishes one public package: `supervision`. The root workspace,
-`supervision-js-trackers`, `supervision-js-core`,
-`supervision-js-web-video-engine`, and `supervision-js-react-native` remain
-private. The tracker workspace is compiled into core, and the web video engine
-is staged into the browser package's `dist`, rather than shipped as further
-installable packages.
+This repository publishes two public packages:
+
+- `supervision`, the browser package, which most of this document covers;
+- `supervision-js-trackers`, the dependency-free tracking engines, on its own
+  version line and through its own workflow. See
+  [Trackers Package](#trackers-package).
+
+The root workspace, `supervision-js-core`, `supervision-js-web-video-engine`,
+and `supervision-js-react-native` remain private. Core still compiles the
+tracker workspace into its own build, and the web video engine is staged into
+the browser package's `dist`, so `supervision` installs neither as a separate
+package.
 
 `supervision` is published as the portable tarball assembled by
 `tools/pack-web-tarball.mjs`; it embeds the private core package without
@@ -43,7 +49,8 @@ checks:
 
 Either way the GitHub Release is the canonical GitHub record of a version, and
 npm is the canonical installation source. The private workspaces have no
-version of their own that anyone can install.
+version of their own that anyone can install, and the `supervision-js-trackers`
+version has no bearing on the `supervision` version.
 
 |                              | From a GitHub Release             | From a manual run                                          |
 | ---------------------------- | --------------------------------- | ---------------------------------------------------------- |
@@ -336,3 +343,94 @@ If npm accepted the version but only the `github-release` job failed, use
 **Re-run failed jobs** on that run. The publish job is not repeated, and the
 release job uses the run's original commit. Do not start a new manual run for
 the same version.
+
+## Trackers Package
+
+`supervision-js-trackers` is `packages/trackers` published as it is: ES
+modules, declarations, `README.md`, and `LICENSE`, with no runtime
+dependencies. Its `exports` carry a `default` condition next to `import`, so
+CommonJS code can `require()` it on Node.js 20.19+ (20.x), 22.12+ or 23+;
+Node.js 22.0 to 22.11 can only `import` it. It exists for
+consumers that track boxes without the browser package, such as a Node.js
+backend. Core keeps bundling the same source, so a `supervision` release never
+waits for a trackers release, and the reverse.
+
+### Version And Workflow
+
+The version is the one `packages/trackers/package.json` carries, set by a pull
+request; `npm version X.Y.Z --no-git-tag-version --workspace packages/trackers`
+updates the manifest and `package-lock.json` together. Follow the same SemVer
+policy as `supervision`, judged against the trackers' own exports.
+
+`.github/workflows/publish-trackers.yml` (**Publish trackers package**) runs
+only by hand, from `main`. It:
+
+1. refuses a version npm already has, a prerelease without `next`, and a
+   stable version without `latest`;
+2. runs `npm ci`, the package-boundary check, and the trackers typecheck and
+   tests;
+3. runs `npm run trackers:pack`, which builds the package and writes
+   `artifacts/trackers/supervision-js-trackers-<version>.tgz`;
+4. runs `npm run trackers:pack:smoke`, which checks the archive's files and
+   manifest and imports and requires the four tracker factories from a clean
+   consumer outside the repository;
+5. publishes that archive with `--access public --tag <dist_tag>`, and waits
+   until the dist-tag resolves to the version.
+
+It uses the same `npm-publish` environment, GitHub-hosted runner, and OIDC
+`id-token: write` permission as `publish-npm.yml`, with **Contents: read**
+only. It creates no git tag and no GitHub Release. It runs in its own
+concurrency group, so it never queues behind or cancels a `supervision`
+publish.
+
+Before merging a version change, check it locally:
+
+```sh
+npm view supervision-js-trackers dist-tags --json
+npm run trackers:pack
+npm run trackers:pack:smoke
+npm run trackers:publish:dry-run
+```
+
+### Bootstrap: The First Version
+
+npm trusted publishing is configured per package, and npm offers it only for a
+package that already exists. The workflow therefore cannot publish the very
+first version. Bootstrap once:
+
+1. Merge the pull request that makes the package publishable, with its version
+   (`0.1.0`).
+2. An npm maintainer of the Roboflow organization, with two-factor
+   authentication, builds and publishes that exact version from a clean
+   checkout of `main`:
+
+   ```sh
+   npm ci
+   npm run trackers:pack
+   npm run trackers:pack:smoke
+   npm publish ./artifacts/trackers/supervision-js-trackers-0.1.0.tgz --access public --tag latest
+   ```
+
+   A short-lived granular token scoped to the new package works too; revoke it
+   afterwards. This version has no provenance, because it was not published from
+   GitHub Actions.
+
+3. On npmjs.com, add at least a second Roboflow maintainer to the package, and
+   configure its **Trusted publisher**: GitHub Actions, organization
+   `roboflow`, repository `supervision-js`, workflow `publish-trackers.yml`,
+   environment `npm-publish`.
+4. In the package's publishing access settings, require two-factor
+   authentication and disallow tokens, so only the trusted publisher and
+   maintainers with two-factor authentication can publish.
+
+Every later version goes through a version pull request and a manual run of
+**Publish trackers package**.
+
+### Trackers Recovery
+
+A refused run published nothing: fix the version in a new pull request and run
+again. If the dist-tag step went red after the upload (its last line says the
+version "IS published"), the version is out; wait for
+`npm view supervision-js-trackers@<dist-tag> version` to print it, and do not
+run again for that version. A broken published version is fixed by the next
+patch.

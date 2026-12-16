@@ -1,0 +1,169 @@
+name: Publish trackers package
+
+# Publishes supervision-js-trackers, the platform-neutral tracking engines in
+# packages/trackers, to npm. It has its own version line, set in
+# packages/trackers/package.json by a pull request, and only a manual run from
+# main publishes it. The run writes nothing to the repository: no tag and no
+# GitHub Release. supervision keeps bundling the engines through core, and its
+# own publish-npm.yml workflow is separate.
+#
+# The procedure, and the one-time bootstrap npm trusted publishing needs, are in
+# docs/internal/npm-release.md.
+on:
+  workflow_dispatch:
+    inputs:
+      dist_tag:
+        description: Select latest for a stable release; use next only for a prerelease version.
+        required: true
+        default: latest
+        type: choice
+        options:
+          - next
+          - latest
+
+permissions:
+  contents: read
+
+# Its own group: sharing publish-npm.yml's would let a queued run of one
+# workflow cancel a queued run of the other.
+concurrency:
+  group: npm-publish-trackers
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    name: Verify and publish supervision-js-trackers
+    # npm attaches provenance only to packages published from GitHub-hosted runners.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: npm-publish
+
+    steps:
+      - name: Check out the commit to publish
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      # Refuses a version npm already has, and a dist-tag that disagrees with
+      # the version: next needs a prerelease such as 0.2.0-next.0, and a
+      # prerelease needs next.
+      - name: Check the version
+        id: release
+        shell: bash
+        env:
+          DIST_TAG: ${{ inputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/trackers/package.json').version")"
+
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::packages/trackers/package.json has version ${version}; expected <major>.<minor>.<patch> with an optional -<prerelease> and no +build."
+            exit 1
+          fi
+
+          if [[ "${version}" == *-* && "${DIST_TAG}" != "next" ]]; then
+            echo "::error::${version} is a prerelease; run again with next."
+            exit 1
+          fi
+
+          if [[ "${version}" != *-* && "${DIST_TAG}" != "latest" ]]; then
+            echo "::error::${version} is not a prerelease; run again with latest, or set a prerelease version such as ${version}-next.0 first."
+            exit 1
+          fi
+
+          # npm answers E404 both for an unpublished version and, before the
+          # first publish, for the whole package. Any other failure is a
+          # registry problem, not proof that the version is free.
+          if view="$(npm view "supervision-js-trackers@${version}" version 2>&1)"; then
+            if [[ "${view}" == "${version}" ]]; then
+              echo "::error::npm already has supervision-js-trackers@${version}; set a new version in packages/trackers/package.json first."
+              exit 1
+            fi
+          elif [[ "${view}" != *E404* ]]; then
+            echo "${view}" >&2
+            echo "::error::Could not ask npm whether supervision-js-trackers@${version} exists."
+            exit 1
+          fi
+
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "dist_tag=${DIST_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check package boundaries
+        run: npm run boundary:check
+
+      - name: Typecheck
+        run: npm run typecheck -w supervision-js-trackers
+
+      - name: Test
+        run: npx vitest run packages/trackers
+
+      - name: Build and pack tarball
+        run: npm run trackers:pack
+
+      - name: Smoke-test clean consumer
+        run: npm run trackers:pack:smoke
+
+      - name: Publish generated tarball
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          DIST_TAG: ${{ steps.release.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(artifacts/trackers/supervision-js-trackers-*.tgz)
+          if [[ "${#archives[@]}" -ne 1 || "${archives[0]}" != "artifacts/trackers/supervision-js-trackers-${VERSION}.tgz" ]]; then
+            echo "::error::Expected only artifacts/trackers/supervision-js-trackers-${VERSION}.tgz; found ${archives[*]:-no tarball}."
+            exit 1
+          fi
+          npm publish "./${archives[0]}" --access public --tag "${DIST_TAG}"
+
+      - name: Verify published npm dist-tag
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          DIST_TAG: ${{ steps.release.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+
+          # npm can acknowledge a publish minutes before its dist-tag read
+          # endpoint reflects it. Go green only once installs resolve to it.
+          attempts=60
+          for attempt in $(seq 1 "${attempts}"); do
+            published_version="$(npm view "supervision-js-trackers@${DIST_TAG}" version 2>/dev/null || true)"
+            if [[ "${published_version}" == "${VERSION}" ]]; then
+              exit 0
+            fi
+
+            if [[ "${attempt}" -lt "${attempts}" ]]; then
+              echo "Waiting for supervision-js-trackers@${DIST_TAG} to resolve to ${VERSION} (attempt ${attempt}/${attempts})."
+              sleep 5
+            fi
+          done
+
+          echo "supervision-js-trackers@${DIST_TAG} did not resolve to ${VERSION} after $((attempts * 5)) seconds; saw ${published_version:-nothing}." >&2
+
+          # An unpublished version and a published one whose tag lags need
+          # opposite responses: republish, or wait and verify.
+          if [[ "$(npm view "supervision-js-trackers@${VERSION}" version 2>/dev/null || true)" == "${VERSION}" ]]; then
+            echo "supervision-js-trackers@${VERSION} IS published; only the ${DIST_TAG} tag read lagged. Do not republish: npm versions are immutable." >&2
+          else
+            echo "supervision-js-trackers@${VERSION} is not on the registry; the upload did not land." >&2
+          fi
+
+          exit 1

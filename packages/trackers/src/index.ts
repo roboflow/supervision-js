@@ -1,7 +1,7 @@
-export { createSortTracker } from "./sort-tracker";
-export { createByteTrackTracker } from "./byte-track-tracker";
-export { createCBIoUTracker } from "./cbiou-tracker";
-export { createOCSortTracker } from "./oc-sort-tracker";
+export { createSortTracker } from "./sort-tracker.js";
+export { createByteTrackTracker } from "./byte-track-tracker.js";
+export { createCBIoUTracker } from "./cbiou-tracker.js";
+export { createOCSortTracker } from "./oc-sort-tracker.js";
 export type {
   ByteTrackTracker,
   ByteTrackTrackerUpdate,
@@ -20,4 +20,4 @@ export type {
   TrackerUpdate,
   TrackingAssignment,
   TrackingProjection,
-} from "./types";
+} from "./types.js";

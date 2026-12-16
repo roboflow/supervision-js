@@ -1,21 +1,49 @@
 {
   "name": "supervision-js-trackers",
-  "version": "0.0.0",
-  "description": "Internal platform-neutral tracking engines for supervision-js.",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Platform-neutral, dependency-free multi-object trackers (SORT, ByteTrack, C-BIoU, OC-SORT) for JavaScript and TypeScript.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/roboflow/supervision-js.git",
+    "directory": "packages/trackers"
+  },
+  "homepage": "https://github.com/roboflow/supervision-js/tree/main/packages/trackers#readme",
+  "bugs": {
+    "url": "https://github.com/roboflow/supervision-js/issues"
+  },
+  "keywords": [
+    "computer-vision",
+    "object-tracking",
+    "multi-object-tracking",
+    "tracker",
+    "sort",
+    "bytetrack",
+    "c-biou",
+    "oc-sort",
+    "kalman-filter",
+    "typescript"
+  ],
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "sideEffects": false,
   "scripts": {

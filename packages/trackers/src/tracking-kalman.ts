@@ -1,4 +1,4 @@
-import type { Rect } from "./types";
+import type { Rect } from "./types.js";
 import {
   add,
   identity,
@@ -8,7 +8,7 @@ import {
   subtract,
   transpose,
   type Matrix,
-} from "./sort-tracker";
+} from "./sort-tracker.js";
 
 export type TrackingStateRepresentation = "xcycwh" | "xcycsr";
 

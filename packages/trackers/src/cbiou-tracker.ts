@@ -3,15 +3,18 @@ import type {
   CBIoUTrackingOptions,
   TrackingAssignment,
   TrackingProjection,
-} from "./types";
-import { associateTrackingScores, pairwiseIou } from "./tracking-association";
-import { TrackingKalmanEstimator, diagonal } from "./tracking-kalman";
+} from "./types.js";
+import {
+  associateTrackingScores,
+  pairwiseIou,
+} from "./tracking-association.js";
+import { TrackingKalmanEstimator, diagonal } from "./tracking-kalman.js";
 import {
   normalizeNonNegativeInteger,
   normalizePositiveInteger,
   normalizeUnitInterval,
   resolveFrameStep,
-} from "./sort-tracker";
+} from "./sort-tracker.js";
 
 const MINIMUM_DETECTION_CONFIDENCE = 0.1;
 
