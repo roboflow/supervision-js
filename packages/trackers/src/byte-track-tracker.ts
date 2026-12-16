@@ -132,7 +132,7 @@ export function createByteTrackTracker(
           ) {
             track.trackerId = nextTrackerId;
             nextTrackerId += 1;
-            assignments.set(detectionIndex, track.trackerId);
+            assignments.set(detection.detectionIndex, track.trackerId);
           }
           tracks.push(track);
         }

@@ -101,7 +101,7 @@ export function createSortTracker(
           ) {
             track.trackerId = nextTrackerId;
             nextTrackerId += 1;
-            trackerIds.set(detectionIndex, track.trackerId);
+            trackerIds.set(detection.detectionIndex, track.trackerId);
           }
           tracks.push(track);
         }
