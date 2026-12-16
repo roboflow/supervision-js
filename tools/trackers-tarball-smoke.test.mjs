@@ -219,3 +219,33 @@ test("a clean CommonJS consumer requires the four trackers", (context) => {
   );
   assert.equal(run(process.execPath, [script], consumerDir).trim(), "ok");
 });
+
+test("a NodeNext TypeScript consumer type-checks the declarations", () => {
+  // NodeNext needs extensions on every relative specifier the declarations keep.
+  const source = path.join(consumerDir, "check-types.mts");
+  writeFileSync(
+    source,
+    [
+      `import { createCBIoUTracker, type TrackerUpdate } from "${packageName}";`,
+      "const update: TrackerUpdate = createCBIoUTracker().update([], 0);",
+      "export default update;",
+      "",
+    ].join("\n"),
+  );
+  run(
+    process.execPath,
+    [
+      path.join(rootDir, "node_modules/typescript/bin/tsc"),
+      "--noEmit",
+      "--strict",
+      "--module",
+      "nodenext",
+      "--moduleResolution",
+      "nodenext",
+      "--skipLibCheck",
+      "false",
+      source,
+    ],
+    consumerDir,
+  );
+});

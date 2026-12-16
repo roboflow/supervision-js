@@ -4,7 +4,7 @@ import type {
   SortTrackerUpdate,
   SortTrackingOptions,
   TrackingProjection,
-} from "./types";
+} from "./types.js";
 
 export type Matrix = number[][];
 

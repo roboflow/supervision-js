@@ -3,21 +3,24 @@ import type {
   OCSortTrackingOptions,
   TrackingAssignment,
   TrackingProjection,
-} from "./types";
-import { associateTrackingScores, pairwiseIou } from "./tracking-association";
+} from "./types.js";
+import {
+  associateTrackingScores,
+  pairwiseIou,
+} from "./tracking-association.js";
 import {
   TrackingKalmanEstimator,
   rectToMeasurement,
   scaleMatrix,
   type TrackingKalmanSnapshot,
-} from "./tracking-kalman";
+} from "./tracking-kalman.js";
 import {
   identity,
   normalizeNonNegativeInteger,
   normalizePositiveInteger,
   normalizeUnitInterval,
   resolveFrameStep,
-} from "./sort-tracker";
+} from "./sort-tracker.js";
 
 interface Velocity {
   readonly x: number;

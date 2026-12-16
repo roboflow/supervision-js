@@ -349,7 +349,8 @@ the same version.
 `supervision-js-trackers` is `packages/trackers` published as it is: ES
 modules, declarations, `README.md`, and `LICENSE`, with no runtime
 dependencies. Its `exports` carry a `default` condition next to `import`, so
-CommonJS code on Node.js 20.19 or later can `require()` it. It exists for
+CommonJS code can `require()` it on Node.js 20.19+ (20.x), 22.12+ or 23+;
+Node.js 22.0 to 22.11 can only `import` it. It exists for
 consumers that track boxes without the browser package, such as a Node.js
 backend. Core keeps bundling the same source, so a `supervision` release never
 waits for a trackers release, and the reverse.

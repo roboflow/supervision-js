@@ -1,5 +1,5 @@
-import type { Rect } from "./types";
-import { maximizeAssignment } from "./sort-tracker";
+import type { Rect } from "./types.js";
+import { maximizeAssignment } from "./sort-tracker.js";
 
 export interface TrackingMatch {
   readonly detectionIndex: number;

@@ -3,7 +3,7 @@ import type {
   ByteTrackTrackerUpdate,
   ByteTrackTrackingOptions,
   TrackingProjection,
-} from "./types";
+} from "./types.js";
 import {
   KalmanBoxTrack,
   intersectionOverUnion,
@@ -12,7 +12,7 @@ import {
   normalizePositiveInteger,
   normalizeUnitInterval,
   resolveFrameStep,
-} from "./sort-tracker";
+} from "./sort-tracker.js";
 
 interface Match {
   readonly detectionIndex: number;

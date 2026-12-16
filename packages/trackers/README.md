@@ -7,7 +7,8 @@ frames.
 The package is platform-neutral and has no runtime dependencies. It uses no
 DOM, worker, or Node.js APIs, so it runs in browsers, workers, Node.js, and
 React Native alike. It ships as ES modules with TypeScript declarations.
-CommonJS code on Node.js 20.19 or later can also `require()` it.
+CommonJS code can also `require()` it on Node.js 20.19+ (20.x), 22.12+ or 23+,
+where `require(esm)` is unflagged. Node.js 22.0 to 22.11 can only `import` it.
 
 The browser package [`supervision`](https://www.npmjs.com/package/supervision)
 bundles these engines behind its detection post-processors. Install this
