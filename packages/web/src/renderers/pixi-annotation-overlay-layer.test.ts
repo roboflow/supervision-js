@@ -26,6 +26,7 @@ function createGraphicsMock() {
     lineTo: vi.fn(),
     moveTo: vi.fn(),
     poly: vi.fn(),
+    rect: vi.fn(),
     roundRect: vi.fn(),
     stroke: vi.fn(),
   };
@@ -34,6 +35,7 @@ function createGraphicsMock() {
     graphics.arc,
     graphics.fill,
     graphics.poly,
+    graphics.rect,
     graphics.roundRect,
     graphics.stroke,
   ]) {
@@ -542,6 +544,106 @@ describe("Pixi annotation overlay presentation", () => {
     // A transparent closing stroke draws no segment back to the first vertex.
     expect(classStrokes.some((value) => value.alpha === 0)).toBe(false);
     expect(graphics.lineTo).not.toHaveBeenCalledWith(10, 10);
+  });
+
+  it("draws square polygon vertices while drawing and when selected", () => {
+    const placed = [
+      { x: 10, y: 10 },
+      { x: 40, y: 10 },
+      { x: 40, y: 40 },
+    ];
+    const draft = {
+      id: "draft-polygon",
+      polygon: { points: [...placed, { x: 60, y: 60 }] },
+      rect: { height: 50, width: 50, x: 35, y: 35 },
+    };
+    const stroke = { alpha: 1, color: 0xff0056, width: 2 };
+    const drawing = createGraphicsMock();
+    const creating = createPixiAnnotationOverlayLayer(
+      {
+        getState: () => ({
+          activeDetectionId: null,
+          activeHandleId: null,
+          kind: AnnotationGestureStateKind.Creating,
+          pointerId: 1,
+          preview: draft,
+        }),
+        hasCreationTool: () => true,
+      } as never,
+      {
+        editingPreview: {
+          closeZoneStroke: { alpha: 1, color: 0x22c55e, width: 2 },
+          draftVertexFill: { alpha: 1, color: 0xffffff },
+          draftVertexShape: "square",
+          stroke,
+        },
+      },
+    );
+    creating.attachGraphics(drawing as never);
+    creating.draw({
+      frame: undefined,
+      marquee: null,
+      mediaHeight: 100,
+      mediaWidth: 100,
+      now: 0,
+      pointer: null,
+      selectedDetectionIds: [],
+      viewportScale: 2,
+    });
+
+    // A 6 px radius at 2x zoom is a 6 media px square around each vertex.
+    expect(drawing.rect).toHaveBeenCalledTimes(placed.length);
+    expect(drawing.rect).toHaveBeenCalledWith(7, 7, 6, 6);
+    expect(drawing.circle).not.toHaveBeenCalledWith(10, 10, 3);
+
+    const polygon = {
+      className: "road",
+      id: "polygon-1",
+      polygon: { points: placed },
+      rect: { height: 30, width: 30, x: 25, y: 25 },
+    };
+    const selecting = createGraphicsMock();
+    const selected = createPixiAnnotationOverlayLayer(undefined, {
+      selectionHandle: {
+        fill: { alpha: 1, color: 0xff7f7f },
+        stroke: { alpha: 1, color: 0xff0000, width: 1.5 },
+        vertexFill: { alpha: 1, color: 0xffffff },
+        vertexShape: "square",
+        vertexStroke: { alpha: 1, color: 0x111827, width: 1.5 },
+      },
+    });
+    selected.attachGraphics(selecting as never);
+    selected.draw({
+      frame: { detections: [polygon], mediaTime: 0 },
+      marquee: null,
+      mediaHeight: 100,
+      mediaWidth: 100,
+      now: 0,
+      pointer: null,
+      selectedDetectionIds: ["polygon-1"],
+      viewportScale: 1,
+    });
+
+    // Vertices: white squares with the dark outline.
+    const vertexRadius = getAnnotationHandles(polygon, 1)[0]!.radius;
+    expect(selecting.rect).toHaveBeenCalledTimes(placed.length);
+    expect(selecting.rect).toHaveBeenCalledWith(
+      10 - vertexRadius,
+      10 - vertexRadius,
+      vertexRadius * 2,
+      vertexRadius * 2,
+    );
+    expect(
+      selecting.fill.mock.calls.filter(([fill]) => fill.color === 0xffffff),
+    ).toHaveLength(placed.length);
+    expect(
+      selecting.stroke.mock.calls.filter(([value]) => value.color === 0x111827),
+    ).toHaveLength(placed.length);
+    // The edge midpoints keep the handle fill and stay discs.
+    expect(selecting.circle).toHaveBeenCalledTimes(placed.length);
+    expect(
+      selecting.fill.mock.calls.filter(([fill]) => fill.color === 0xff7f7f),
+    ).toHaveLength(placed.length);
   });
 
   it("highlights the first polygon vertex when the cursor can close it", () => {

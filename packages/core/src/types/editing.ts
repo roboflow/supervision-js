@@ -334,6 +334,11 @@ export interface AnnotationOverlayStyle {
       AnnotationEditingPreviewStyleContext
     >;
     /**
+     * Shape of those vertices. `"circle"`, the default, draws a disc;
+     * `"square"` draws a square as wide as that disc.
+     */
+    readonly draftVertexShape?: "circle" | "square";
+    /**
      * Segment from a polygon draft's last vertex to the pointer. Defaults to
      * a dashed, fainter copy of the preview stroke.
      */
@@ -362,6 +367,21 @@ export interface AnnotationOverlayStyle {
       AnnotationStyleContext
     >;
     readonly addVertexAlpha?: number;
+    /**
+     * Fill, outline and shape of the vertex handles of a selected polygon or
+     * polyline. Each defaults to the handle `fill`, the handle `stroke` and
+     * `"circle"`. `"square"` draws a square as wide as the disc, with the
+     * same hit area.
+     */
+    readonly vertexFill?: DetectionStyleValue<
+      BoxFillStyle,
+      AnnotationStyleContext
+    >;
+    readonly vertexStroke?: DetectionStyleValue<
+      BoxStrokeStyle,
+      AnnotationStyleContext
+    >;
+    readonly vertexShape?: "circle" | "square";
     /**
      * Alpha for keypoint handles. Keypoint markers are already drawn by the
      * keypoint style, so consumers that treat the marker itself as the handle

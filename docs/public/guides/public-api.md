@@ -394,6 +394,11 @@ the oriented-box outline and fill. A multi-click polygon draft takes its placed
 vertices from `editingPreview.draftVertexFill` and `draftVertexStroke`, and the
 segments to and from the pointer from `draftCursorStroke` and
 `draftClosingStroke`; each defaults to a variant of `editingPreview.stroke`.
+`draftVertexShape: "square"` draws those vertices as squares instead of discs.
+A selected polygon or polyline takes its vertex handles from
+`selectionHandle.vertexFill`, `vertexStroke` and `vertexShape`, which default
+to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle
+`fill` and `stroke`.
 
 `AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
 By default it spans the media while the engine has a creation tool. Set
