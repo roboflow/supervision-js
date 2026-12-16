@@ -1723,18 +1723,43 @@ describe("annotation editing engine", () => {
     );
     expect(onCommit).not.toHaveBeenCalled();
 
-    // While a creation tool is set, a click that places a point must not edit
-    // the selected shape: handles edit nothing and edges take no press.
+    // While a creation tool is set, edges take no press and a midpoint click
+    // inserts nothing. A vertex takes its press ahead of the tool, so a click
+    // there places no point and deletes the vertex, and a drag moves it.
     engine.setCreationTool({
       geometry: AnnotationGeometryKind.Polygon,
       createDetection: (points) => ({
         polygon: { points: points as Point[] },
       }),
     });
-    expect(click(engine, square, { x: 101, y: 1 })?.id).toBe("vertex-1");
     expect(click(engine, square, { x: 50, y: 1 })?.id).toBe("add-0");
     expect(click(engine, square, { x: 25, y: 1 })).toBeUndefined();
     expect(onCommit).not.toHaveBeenCalled();
+    expect(click(engine, square, { x: 101, y: 1 })?.id).toBe("vertex-1");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenLastCalledWith(
+      {
+        ...square,
+        polygon: {
+          points: [
+            { x: 0, y: 0 },
+            { x: 100, y: 100 },
+            { x: 0, y: 100 },
+          ],
+        },
+      },
+      square,
+    );
+    expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Idle);
+    expect(engine.hasCreationTool()).toBe(true);
+    click(engine, square, { x: 100, y: 100 }, { x: 102, y: 101 });
+    expect(onCommit).toHaveBeenCalledTimes(2);
+    expect(onCommit.mock.lastCall?.[0].polygon.points).toEqual([
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 102, y: 101 },
+      { x: 0, y: 100 },
+    ]);
   });
 
   it("moves a keypoint or a vertex with the first pixel of movement but keeps box handles still", () => {

@@ -164,8 +164,9 @@ export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions 
    * keypoint does, so a short nudge never counts as a click. `"none"`, the
    * default, leaves the geometry unchanged. `"delete"` removes the vertex as `deleteVertex()`
    * does, keeping at least three polygon or two polyline vertices. Keypoints
-   * are not vertices. Applies only while no creation tool is set, so a click
-   * that places a new annotation's point never edits the selected one.
+   * are not vertices. It applies while a creation tool is set too: a press on
+   * the selected annotation's vertex takes that handle, so it never places a
+   * new annotation's point.
    */
   readonly vertexClick?: "none" | "delete";
   readonly onStateChange?: (state: AnnotationEditingState) => void;
