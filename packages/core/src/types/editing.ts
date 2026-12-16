@@ -164,8 +164,9 @@ export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions 
    * every handle does, so a short nudge never counts as a click. `"none"`, the
    * default, leaves the geometry unchanged. `"delete"` removes the vertex as `deleteVertex()`
    * does, keeping at least three polygon or two polyline vertices. Keypoints
-   * are not vertices. Applies only while no creation tool is set, so a click
-   * that places a new annotation's point never edits the selected one.
+   * are not vertices. It applies while a creation tool is set too: a press on
+   * the selected annotation's vertex takes that handle, so it never places a
+   * new annotation's point.
    */
   readonly vertexClick?: "none" | "delete";
   readonly onStateChange?: (state: AnnotationEditingState) => void;
@@ -334,6 +335,11 @@ export interface AnnotationOverlayStyle {
       AnnotationEditingPreviewStyleContext
     >;
     /**
+     * Shape of those vertices. `"circle"`, the default, draws a disc;
+     * `"square"` draws a square as wide as that disc.
+     */
+    readonly draftVertexShape?: "circle" | "square";
+    /**
      * Segment from a polygon draft's last vertex to the pointer. Defaults to
      * a dashed, fainter copy of the preview stroke.
      */
@@ -362,6 +368,21 @@ export interface AnnotationOverlayStyle {
       AnnotationStyleContext
     >;
     readonly addVertexAlpha?: number;
+    /**
+     * Fill, outline and shape of the vertex handles of a selected polygon or
+     * polyline. Each defaults to the handle `fill`, the handle `stroke` and
+     * `"circle"`. `"square"` draws a square as wide as the disc, with the
+     * same hit area.
+     */
+    readonly vertexFill?: DetectionStyleValue<
+      BoxFillStyle,
+      AnnotationStyleContext
+    >;
+    readonly vertexStroke?: DetectionStyleValue<
+      BoxStrokeStyle,
+      AnnotationStyleContext
+    >;
+    readonly vertexShape?: "circle" | "square";
     /**
      * Alpha for keypoint handles. Keypoint markers are already drawn by the
      * keypoint style, so consumers that treat the marker itself as the handle

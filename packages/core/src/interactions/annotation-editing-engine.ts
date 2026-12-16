@@ -250,8 +250,8 @@ export function createAnnotationEditingEngine(
       }
       if (!active.moved) {
         const clicked =
-          active.kind === "resize" && !activeTool
-            ? resolveHandleClick(active)
+          active.kind === "resize"
+            ? resolveHandleClick(active, activeTool !== null)
             : null;
         if (clicked) commit(clicked, active.detection, next);
         else notifyStateChange(next);
@@ -547,9 +547,15 @@ export function createAnnotationEditingEngine(
     };
   }
 
-  /** A click edits a path only where the host opted in; otherwise it is a cancelled drag. */
+  /**
+   * A click edits a path only where the host opted in; otherwise it is a
+   * cancelled drag. A vertex handle takes its press ahead of a creation tool,
+   * so its click places no point and deletes the vertex with a tool set too.
+   * An edge click inserts only without one, where the edge takes the press.
+   */
   function resolveHandleClick(
     active: Extract<ActiveGesture, { kind: "resize" }>,
+    creating: boolean,
   ): Detection | null {
     const { detection, handle, start } = active;
     if (
@@ -559,6 +565,7 @@ export function createAnnotationEditingEngine(
     )
       return deleteAnnotationVertex(detection, handle.geometryIndex);
     if (
+      !creating &&
       handle.kind === AnnotationHandleKind.AddVertex &&
       handle.edgeIndex !== undefined &&
       options.vertexInsertion === "edge"

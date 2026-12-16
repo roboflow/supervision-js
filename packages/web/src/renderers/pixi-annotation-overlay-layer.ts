@@ -345,6 +345,7 @@ function drawEditingPreview(
           cursorStroke: resolveDraft(style.editingPreview.draftCursorStroke),
           vertexFill: resolveDraft(style.editingPreview.draftVertexFill),
           vertexStroke: resolveDraft(style.editingPreview.draftVertexStroke),
+          vertexShape: style.editingPreview.draftVertexShape ?? "circle",
         },
       );
       return renderedBox;
@@ -417,6 +418,7 @@ function drawCreatingPolygon(
     readonly cursorStroke: BoxStrokeStyle | undefined;
     readonly vertexFill: BoxFillStyle | undefined;
     readonly vertexStroke: BoxStrokeStyle | undefined;
+    readonly vertexShape: "circle" | "square";
   },
 ) {
   if (points.length < 2) return;
@@ -487,12 +489,12 @@ function drawCreatingPolygon(
   );
   for (const [index, point] of placed.entries()) {
     if (nearClose && index === 0) continue;
-    graphics
-      .circle(
-        point.x,
-        point.y,
-        resolveScreenLength(CREATION_VERTEX_RADIUS, viewportScale),
-      )
+    drawHandleShape(
+      graphics,
+      draft.vertexShape,
+      point,
+      resolveScreenLength(CREATION_VERTEX_RADIUS, viewportScale),
+    )
       .fill(vertexFill)
       .stroke(vertexStroke);
   }
@@ -531,13 +533,25 @@ function drawCreatingPolygon(
         viewportScale,
       ),
     );
-  graphics
-    .circle(
-      first.x,
-      first.y,
-      resolveScreenLength(CREATION_CLOSE_DOT_RADIUS, viewportScale),
-    )
-    .fill({ alpha: 1, color: highlightColor });
+  // The first vertex keeps its shape inside the round close zone.
+  drawHandleShape(
+    graphics,
+    draft.vertexShape,
+    first,
+    resolveScreenLength(CREATION_CLOSE_DOT_RADIUS, viewportScale),
+  ).fill({ alpha: 1, color: highlightColor });
+}
+
+/** A disc, or a square as wide as that disc, centered on the point. */
+function drawHandleShape(
+  graphics: PixiGraphics,
+  shape: "circle" | "square",
+  point: Point,
+  radius: number,
+): PixiGraphics {
+  return shape === "square"
+    ? graphics.rect(point.x - radius, point.y - radius, radius * 2, radius * 2)
+    : graphics.circle(point.x, point.y, radius);
 }
 
 function isVisibleStroke(stroke: BoxStrokeStyle) {
@@ -587,6 +601,18 @@ function drawSelectionHandles(
       detection,
       styleContext,
     ) ?? { alpha: 1, color: 0x2563eb, width: 2 };
+    const vertexFill =
+      resolveStyleValue(
+        style.selectionHandle.vertexFill,
+        detection,
+        styleContext,
+      ) ?? fill;
+    const vertexStroke =
+      resolveStyleValue(
+        style.selectionHandle.vertexStroke,
+        detection,
+        styleContext,
+      ) ?? stroke;
     // Handles ride on the live preview so they follow a move or reshape.
     const state = engine?.getState();
     const source =
@@ -628,11 +654,19 @@ function drawSelectionHandles(
         right: Math.max(bounds?.right ?? -Infinity, handle.point.x + radius),
         bottom: Math.max(bounds?.bottom ?? -Infinity, handle.point.y + radius),
       };
-      graphics.circle(handle.point.x, handle.point.y, handle.radius);
-      graphics.fill({ ...fill, alpha: fill.alpha * alpha });
+      const vertex = handle.kind === AnnotationHandleKind.Vertex;
+      const handleFill = vertex ? vertexFill : fill;
+      const handleStroke = vertex ? vertexStroke : stroke;
+      drawHandleShape(
+        graphics,
+        vertex ? (style.selectionHandle.vertexShape ?? "circle") : "circle",
+        handle.point,
+        handle.radius,
+      );
+      graphics.fill({ ...handleFill, alpha: handleFill.alpha * alpha });
       graphics.stroke(
         resolvePixiStroke(
-          { ...stroke, alpha: stroke.alpha * alpha },
+          { ...handleStroke, alpha: handleStroke.alpha * alpha },
           context.viewportScale,
         ),
       );
@@ -871,6 +905,7 @@ interface ResolvedAnnotationOverlayStyle {
     readonly draftClosingStroke?: NonNullable<
       AnnotationOverlayStyle["editingPreview"]
     >["draftClosingStroke"];
+    readonly draftVertexShape?: "circle" | "square";
   };
   readonly selectionHandle: {
     readonly fill: NonNullable<
@@ -879,6 +914,13 @@ interface ResolvedAnnotationOverlayStyle {
     readonly stroke: NonNullable<
       NonNullable<AnnotationOverlayStyle["selectionHandle"]>["stroke"]
     >;
+    readonly vertexFill?: NonNullable<
+      AnnotationOverlayStyle["selectionHandle"]
+    >["vertexFill"];
+    readonly vertexStroke?: NonNullable<
+      AnnotationOverlayStyle["selectionHandle"]
+    >["vertexStroke"];
+    readonly vertexShape?: "circle" | "square";
     readonly addVertexAlpha: number;
     readonly keypointAlpha: number;
   };

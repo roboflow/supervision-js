@@ -394,6 +394,11 @@ the oriented-box outline and fill. A multi-click polygon draft takes its placed
 vertices from `editingPreview.draftVertexFill` and `draftVertexStroke`, and the
 segments to and from the pointer from `draftCursorStroke` and
 `draftClosingStroke`; each defaults to a variant of `editingPreview.stroke`.
+`draftVertexShape: "square"` draws those vertices as squares instead of discs.
+A selected polygon or polyline takes its vertex handles from
+`selectionHandle.vertexFill`, `vertexStroke` and `vertexShape`, which default
+to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle
+`fill` and `stroke`.
 
 `AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
 By default it spans the media while the engine has a creation tool. Set
@@ -462,7 +467,9 @@ nothing: a drag moves the vertex or inserts one. To edit paths on click, pass
 clicked vertex while keeping at least three polygon or two polyline vertices,
 and `vertexInsertion: "edge"`, which lets a press anywhere along an edge insert
 a vertex: a click inserts it at the closest point on the edge, and a drag
-places it under the pointer. Both apply only while no creation tool is set.
+places it under the pointer. Edge insertion applies only while no creation
+tool is set. A vertex click deletes with a creation tool set too: the selected
+vertex takes the press ahead of the tool, so the click places no point.
 Every handle (a vertex, a keypoint, an edge's midpoint, a box corner or side,
 and a rotation handle) moves with the first pixel of travel, so a short nudge
 moves it and never counts as a click. Moving a whole shape still waits for the
