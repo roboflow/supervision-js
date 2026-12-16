@@ -4,24 +4,32 @@ import {
   IdMaskTextureFormat,
   PreparedMaskFrameKind,
 } from "#render-preparation/mask-frame-artifact";
+import { createPackedMaskCoverageEntries } from "#render-preparation/packed-mask-coverage";
 import { RenderPreparationArtifactKind } from "#types/render-preparation";
 import type { RenderPreparationMaskFrameOptions } from "#types/render-preparation";
-import { BaseMaskStyle } from "supervision-js-core";
+import {
+  BaseMaskStyle,
+  encodeBinaryMask,
+  type Detection,
+  type MaskHaloStyle,
+} from "supervision-js-core";
 
 const preparedWindow = vi.hoisted(() => ({
   invalidateRasterSize: vi.fn(),
   invalidateMaskDisplayWidth: vi.fn(),
   frame: undefined as
     | {
-        detectionFrame: { detections: never[]; mediaTime: number };
+        detectionFrame: { detections: Detection[]; mediaTime: number };
         key: string;
         maskFrame?: unknown;
         maskStatus: string;
       }
     | undefined,
+  pending: undefined as unknown,
   options: undefined as
     | {
         onMaskFrameEvicted?: (key: string) => void;
+        onMaskFramesCleared?: () => void;
         onPreparedWindowChange?: () => void;
         resolveMaxRasterWidth?: () => number | undefined;
         resolveMaskDisplayWidth?: () => number | undefined;
@@ -42,6 +50,7 @@ vi.mock("#render-preparation/prepared-render-window", () => ({
       destroy: vi.fn(),
       getArtifactRevision: vi.fn(() => 0),
       getFrame: vi.fn(() => preparedWindow.frame),
+      getPendingMaskInstructions: vi.fn(() => preparedWindow.pending),
       invalidateRasterSize: preparedWindow.invalidateRasterSize,
       invalidateMaskDisplayWidth: preparedWindow.invalidateMaskDisplayWidth,
       isArtifactPrepared: vi.fn(
@@ -65,6 +74,7 @@ beforeEach(() => {
   preparedWindow.invalidateRasterSize.mockClear();
   preparedWindow.invalidateMaskDisplayWidth.mockClear();
   preparedWindow.frame = undefined;
+  preparedWindow.pending = undefined;
   preparedWindow.options = undefined;
 });
 
@@ -1037,6 +1047,235 @@ describe("pixi mask layer", () => {
   });
 });
 
+describe("pixi mask layer, ordered masks kept while their frame is prepared again", () => {
+  /** A 4x4 square of a 16x16 image. */
+  function square(left: number) {
+    const data = new Uint8Array(16 * 16);
+    for (let y = 4; y < 8; y += 1)
+      data.fill(1, y * 16 + left, y * 16 + left + 4);
+    return encodeBinaryMask(data, 16, 16);
+  }
+  const twoMasks = (): Detection[] => [
+    { id: "a", mask: square(0) },
+    { id: "b", mask: square(8) },
+  ];
+  const instructionsOf = (detections: readonly Detection[]) =>
+    detections.map((detection, detectionIndex) => ({
+      alpha: 1,
+      color: 0xff0000,
+      detectionIndex,
+      mask: detection.mask!,
+    }));
+
+  function orderedLayer(maskHaloStyle?: MaskHaloStyle) {
+    const container = new FakeContainer();
+    const onPreparedWindowChange = vi.fn();
+    const onTextureEvicted = vi.fn();
+    const layer = createPixiMaskLayer({
+      BlurFilter: class {
+        strength = 0;
+      },
+      BufferImageSource: FakeBufferImageSource as never,
+      Container: FakeContainer as never,
+      ImageSource: FakeImageSource as never,
+      Mesh: FakeMesh as never,
+      MeshGeometry: FakeMeshGeometry as never,
+      Shader: {
+        from: ({ resources }: { resources: Record<string, unknown> }) => ({
+          destroy() {},
+          resources,
+        }),
+      } as never,
+      Sprite: FakeSprite as never,
+      Texture: FakeTexture as never,
+      Rectangle: class {},
+      UniformGroup: FakeUniformGroup as never,
+      detectionTimeline: {
+        selectFrame: () => preparedWindow.frame?.detectionFrame,
+      } as never,
+      keepFrameWhilePrepared: true,
+      maskHaloStyle,
+      maskStyle: new BaseMaskStyle(),
+      onPreparedWindowChange,
+      onTextureEvicted,
+      orderedContainer: container as never,
+    });
+    const display = layer.createSprite({
+      height: 16,
+      width: 16,
+    }) as unknown as FakeContainer;
+    const drawn = () =>
+      (container.children as FakeMesh[]).filter((mesh) => mesh.visible);
+
+    return {
+      drawn,
+      halo: display.children[0] as { visible?: boolean },
+      layer,
+      onPreparedWindowChange,
+      onTextureEvicted,
+      /** The frame on screen is cooked again from these detections. */
+      prepareAgain(detections: Detection[]) {
+        const detectionFrame = { detections, mediaTime: 0.1 };
+        preparedWindow.frame = {
+          detectionFrame,
+          key: "mask-frame",
+          maskStatus: "pending",
+        };
+        preparedWindow.pending = {
+          frame: detectionFrame,
+          instructions: instructionsOf(detections),
+        };
+        preparedWindow.options?.onMaskFrameEvicted?.("mask-frame");
+        layer.drawFrame(0.1);
+      },
+      show(detections: Detection[], regionCoverage?: unknown) {
+        preparedWindow.frame = {
+          detectionFrame: { detections, mediaTime: 0.1 },
+          key: "mask-frame",
+          maskFrame: {
+            ...idMaskFrame(16),
+            height: 16,
+            packedMaskCoverage: createPackedMaskCoverageEntries(
+              instructionsOf(detections),
+            ),
+            regionMaskCoverage: regionCoverage,
+          },
+          maskStatus: "prepared",
+        };
+        layer.drawFrame(0.1);
+        return drawn();
+      },
+    };
+  }
+
+  it("keeps the masks drawn while their frame is prepared, then swaps in the replacement's", () => {
+    const masks = orderedLayer();
+    const held = masks.show(twoMasks());
+    const heldIds = masks.layer.getActiveIdMaskFrameTexture(0.1)?.texture;
+
+    masks.prepareAgain(twoMasks());
+
+    expect(masks.drawn()).toEqual(held);
+    expect(masks.layer.getDrawnState().drawnFrameTime).toBe(0.1);
+    expect(masks.layer.getActiveIdMaskFrameTexture(0.1)?.texture).toBe(heldIds);
+    expect(masks.onTextureEvicted).not.toHaveBeenCalled();
+
+    const replacement = masks.show(twoMasks());
+
+    expect(held.every((mesh) => mesh.destroy.mock.calls.length === 1)).toBe(
+      true,
+    );
+    expect(replacement).toHaveLength(2);
+    expect(replacement.some((mesh) => held.includes(mesh))).toBe(false);
+    expect(masks.onTextureEvicted).toHaveBeenCalledWith(heldIds);
+  });
+
+  it("lets the id raster go once a held mask moves in the order", () => {
+    const masks = orderedLayer();
+    masks.show(twoMasks());
+    const heldIds = masks.layer.getActiveIdMaskFrameTexture(0.1)?.texture;
+    const [a, b] = twoMasks();
+
+    masks.prepareAgain([{ ...a!, zIndex: 2 }, b!]);
+
+    expect(masks.drawn()).toHaveLength(2);
+    expect(masks.layer.getActiveIdMaskFrameTexture(0.1)).toBeNull();
+    expect(masks.layer.getDrawnState()).toMatchObject({
+      drawnFrameTime: 0.1,
+      idMaskStatus: PixiMaskLayerIdMaskStatus.Absent,
+    });
+    expect(masks.onTextureEvicted).toHaveBeenCalledWith(heldIds);
+  });
+
+  it.each([
+    [
+      "another frame is drawn",
+      (masks: ReturnType<typeof orderedLayer>) => {
+        preparedWindow.frame = { ...preparedWindow.frame!, key: "other" };
+        masks.layer.drawFrame(0.1);
+      },
+    ],
+    [
+      "the frame turns out to have no masks",
+      (masks: ReturnType<typeof orderedLayer>) => {
+        preparedWindow.frame = {
+          ...preparedWindow.frame!,
+          maskStatus: "empty",
+        };
+        masks.layer.drawFrame(0.1);
+      },
+    ],
+    [
+      "the style is removed",
+      (masks: ReturnType<typeof orderedLayer>) => {
+        preparedWindow.pending = undefined;
+        masks.layer.setMaskStyle(null);
+      },
+    ],
+    [
+      "the fill is turned off",
+      (masks: ReturnType<typeof orderedLayer>) => {
+        masks.layer.setFillVisible(false);
+        masks.layer.drawFrame(0.1);
+      },
+    ],
+  ])("takes the held masks off when %s", (_, change) => {
+    const masks = orderedLayer();
+    const held = masks.show(twoMasks());
+    masks.prepareAgain(twoMasks());
+
+    change(masks);
+
+    expect(held.every((mesh) => mesh.destroy.mock.calls.length === 1)).toBe(
+      true,
+    );
+    expect(masks.layer.getDrawnState().drawnFrameTime).toBeNull();
+  });
+
+  it("paints the halo from the frame on screen while masks are held", () => {
+    const masks = orderedLayer({
+      resolve: (detection) =>
+        detection.className === "old"
+          ? { alpha: 1, color: 0xff0000, spread: 4 }
+          : undefined,
+    });
+    const [a, b] = twoMasks();
+    masks.show([{ ...a!, className: "old" }, b!]);
+    expect(masks.halo.visible).toBe(true);
+
+    masks.prepareAgain([{ ...a!, className: "new" }, b!]);
+
+    expect(masks.drawn()).toHaveLength(2);
+    expect(masks.halo.visible).toBe(false);
+  });
+
+  it("lets region coverage go while masks are held", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        getContext: () => ({ putImageData() {} }),
+        height: 0,
+        width: 0,
+      }),
+    });
+    vi.stubGlobal("ImageData", FakeImageData);
+    try {
+      const masks = orderedLayer();
+      masks.show(twoMasks(), regionMaskCoverage());
+      const coverage = masks.layer.getActiveRegionMaskCoverage(0.1)!;
+      const texture = coverage.getTexture(coverage.frame.entries[0]!);
+
+      masks.prepareAgain(twoMasks());
+
+      expect(masks.drawn()).toHaveLength(2);
+      expect(masks.layer.getActiveIdMaskFrameTexture(0.1)).not.toBeNull();
+      expect(masks.layer.getActiveRegionMaskCoverage(0.1)).toBeNull();
+      expect(masks.onTextureEvicted).toHaveBeenCalledWith(texture);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 /**
  * A detection timeline that answers with the frames it was given, which is what
  * decides whether two frames are next to each other.
@@ -1158,14 +1397,16 @@ class FakeContainer {
 
 class FakeMesh {
   alpha = 1;
+  destroy = vi.fn();
+  position = { set: vi.fn() };
+  scale = { set: vi.fn() };
   visible = true;
+  zIndex = 0;
   readonly shader: unknown;
 
   constructor(options: unknown) {
     this.shader = (options as { shader?: unknown }).shader;
   }
-
-  destroy() {}
 }
 
 class FakeMeshGeometry {
@@ -1188,6 +1429,8 @@ class FakeImageSource {
   readonly style = {};
 
   constructor(readonly _options: unknown) {}
+
+  destroy() {}
 }
 
 class FakeBufferImageSource {
@@ -1205,6 +1448,14 @@ class FakeTexture {
   }
 
   destroy() {}
+}
+
+class FakeImageData {
+  constructor(
+    readonly data: Uint8ClampedArray,
+    readonly width: number,
+    readonly height: number,
+  ) {}
 }
 
 class FakeSprite {

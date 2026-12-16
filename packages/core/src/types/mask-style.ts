@@ -63,6 +63,19 @@ export interface MaskStyle {
   /**
    * Stable identity for the prepared mask pixels. Exclude presentation-only
    * controls such as global opacity so cached mask artifacts can be reused.
+   *
+   * With `maskOrder: "detection"`, fill and border paint are read from the
+   * style each time masks are drawn. Styles whose resolvers differ only in
+   * paint can share one key, and switching between them prepares nothing
+   * again. In the default order paint is prepared with the pixels, so the key
+   * has to change when the paint does.
+   *
+   * @example
+   * ```ts
+   * class SelectionMaskStyle extends BaseMaskStyle {
+   *   override readonly artifactKey = "selection-masks";
+   * }
+   * ```
    */
   readonly artifactKey?: string;
   /**

@@ -318,7 +318,9 @@ session.setPresentation({
 For masks, the renderer may reuse prepared ID-mask artifacts when the new style
 can be applied through the shader palette. If a style change affects which masks
 exist or how mask borders are prepared, the renderer rebuilds the affected
-prepared artifacts in the background.
+prepared artifacts in the background. With `maskOrder: "detection"`, the masks
+the rebuild keeps stay on screen meanwhile, unless the session plays through
+`createWebVideoEngineMediaRendererSource()`.
 
 Interaction styles draw hover and selected states in a separate overlay layer.
 They resolve to the same box, mask, and label style contracts as the base
