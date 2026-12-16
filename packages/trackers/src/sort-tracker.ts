@@ -32,6 +32,7 @@ export function createSortTracker(
     options.minimumConsecutiveFrames ?? 3,
     "minimumConsecutiveFrames",
   );
+  const assignIdOnSpawn = options.assignIdOnSpawn ?? false;
   const minimumIouThreshold = options.minimumIouThreshold ?? 0.3;
 
   if (!Number.isFinite(frameRate) || frameRate <= 0) {
@@ -92,7 +93,17 @@ export function createSortTracker(
       for (const detectionIndex of unmatchedDetections) {
         const detection = detections[detectionIndex]!;
         if ((detection.confidence ?? 1) >= trackActivationThreshold) {
-          tracks.push(new KalmanBoxTrack(detection));
+          const track = new KalmanBoxTrack(detection);
+          // Opt-in: the spawning detection already meets minimumConsecutiveFrames 1.
+          if (
+            assignIdOnSpawn &&
+            track.successfulUpdates >= minimumConsecutiveFrames
+          ) {
+            track.trackerId = nextTrackerId;
+            nextTrackerId += 1;
+            trackerIds.set(detection.detectionIndex, track.trackerId);
+          }
+          tracks.push(track);
         }
       }
 

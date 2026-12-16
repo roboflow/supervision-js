@@ -131,6 +131,7 @@ export function createCBIoUTracker(
     options.highConfidenceDetectionThreshold ?? 0.6;
   const instantFirstFrameActivation =
     options.instantFirstFrameActivation ?? true;
+  const assignIdOnSpawn = options.assignIdOnSpawn ?? false;
   const bufferRatioFirst = options.bufferRatioFirst ?? 0.3;
   const bufferRatioSecond = options.bufferRatioSecond ?? 0.5;
 
@@ -309,7 +310,12 @@ export function createCBIoUTracker(
         const detection = highDetections[localIndex]!;
         if ((detection.confidence ?? 1) < trackActivationThreshold) continue;
         const track = new CBIoUTrack(detection);
-        if (frameId === 1 && instantFirstFrameActivation) {
+        // Opt-in: the spawning detection already meets minimumConsecutiveFrames 1.
+        if (
+          (frameId === 1 && instantFirstFrameActivation) ||
+          (assignIdOnSpawn &&
+            track.successfulUpdates >= minimumConsecutiveFrames)
+        ) {
           track.trackerId = nextTrackerId++;
           assignments.set(detection.detectionIndex, track.trackerId);
         }
