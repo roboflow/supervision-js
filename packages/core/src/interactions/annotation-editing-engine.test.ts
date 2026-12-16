@@ -1737,7 +1737,7 @@ describe("annotation editing engine", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("moves a keypoint or a vertex with the first pixel of movement but keeps box handles still", () => {
+  it("moves every handle with the first pixel of movement but keeps a whole shape still", () => {
     const onCommit = vi.fn();
     const engine = createAnnotationEditingEngine({ onCommit });
     const detection = {
@@ -1811,7 +1811,7 @@ describe("annotation editing engine", () => {
       y: 0,
     });
 
-    // A box handle still needs the click threshold before it resizes.
+    // So is a box side or corner.
     engine.beginHandleDrag(detection, boxHandle, {
       point: boxHandle.point,
       timestamp: 100,
@@ -1819,9 +1819,58 @@ describe("annotation editing engine", () => {
     });
     const nudge = { x: boxHandle.point.x + 1, y: boxHandle.point.y };
     engine.pointerMove({ point: nudge, timestamp: 116, pointerId: 1 });
-    expect(engine.getState().preview).toBeNull();
+    expect(engine.getState().preview).not.toBeNull();
     engine.pointerUp({ point: nudge, timestamp: 132, pointerId: 1 });
-    expect(onCommit).toHaveBeenCalledTimes(2);
+    expect(onCommit).toHaveBeenCalledTimes(3);
+    expect(onCommit.mock.calls[2]![0].rect).not.toEqual(detection.rect);
+
+    // And a rotation handle turns the box as soon as it moves.
+    const orientedBox = {
+      id: "oriented-1",
+      orientedBox: createOrientedBoxGeometry(
+        { x: 100, y: 100, width: 80, height: 40 },
+        0,
+      ),
+    };
+    const rotate = engine
+      .getHandles(orientedBox)
+      .find((handle) => handle.kind === AnnotationHandleKind.Rotate)!;
+    engine.beginHandleDrag(orientedBox, rotate, {
+      point: rotate.point,
+      timestamp: 150,
+      pointerId: 1,
+    });
+    const turn = { x: rotate.point.x + 1, y: rotate.point.y };
+    engine.pointerMove({ point: turn, timestamp: 166, pointerId: 1 });
+    expect(engine.getState().preview?.orientedBox).toBeDefined();
+    expect(engine.getState().preview?.orientedBox).not.toEqual(
+      orientedBox.orientedBox,
+    );
+    engine.pointerUp({ point: turn, timestamp: 182, pointerId: 1 });
+    expect(onCommit).toHaveBeenCalledTimes(4);
+
+    // A whole shape waits for the move threshold, so a click that wobbles a
+    // pixel never moves it.
+    const pick = {
+      detection: polygon,
+      detectionIndex: 0,
+      frame: { detections: [polygon], mediaTime: 0 },
+      mediaTime: 0,
+      point: { x: 30, y: 10 },
+      target: DetectionPickTarget.Polygon,
+    };
+    engine.pointerDown(
+      { point: pick.point, timestamp: 200, pointerId: 1 },
+      pick,
+    );
+    engine.pointerMove({
+      point: { x: 31, y: 10 },
+      timestamp: 216,
+      pointerId: 1,
+    });
+    expect(engine.getState().preview).toBeNull();
+    engine.pointerUp({ point: { x: 31, y: 10 }, timestamp: 232, pointerId: 1 });
+    expect(onCommit).toHaveBeenCalledTimes(4);
   });
 
   it("moves a whole skeleton without changing its shape", () => {
