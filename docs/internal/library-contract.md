@@ -10,10 +10,12 @@ renderer-first package.
 The repository is split into internal engine/core workspaces and the browser
 package:
 
-- `supervision-js-trackers` in `packages/trackers` is an internal build
-  boundary for generic tracking engines and lightweight geometric contracts.
-  It must not depend on detections, masks, workers, rendering, or browser APIs.
-  It is bundled into core and is not independently published.
+- `supervision-js-trackers` in `packages/trackers` holds the generic tracking
+  engines and lightweight geometric contracts. It must not depend on
+  detections, masks, workers, rendering, or browser APIs, and has no runtime
+  dependencies. It is published to npm on its own version line for consumers
+  that need tracking without the browser package, and it is still bundled into
+  core.
 - `supervision-js-core` in `packages/core` is platform-neutral. It must not
   depend on DOM, WebWorker, Pixi, Mediabunny, IndexedDB, fetch, or browser media
   APIs.

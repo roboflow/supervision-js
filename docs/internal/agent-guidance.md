@@ -83,11 +83,15 @@ neither, because its version comes from the release tag. Install guidance uses
 ## Repo Shape
 
 - The root package is a private workspace orchestrator.
-- `packages/trackers/` is an internal, platform-neutral engine workspace. It
+- `packages/trackers/` is the platform-neutral tracking engine workspace. It
   owns SORT, ByteTrack, C-BIoU, OC-SORT, association, Kalman state, and their
   lightweight observation/assignment contracts. It must not import core
-  detections, masks, workers, rendering code, or browser APIs. Core bundles it;
-  it is not an independently published package.
+  detections, masks, workers, rendering code, or browser APIs, and it has no
+  runtime dependencies. It is published to npm as `supervision-js-trackers`,
+  with its own version line and its own workflow, for consumers that track
+  boxes without the rendering stack (for example a Node.js backend). Core still
+  bundles it into its own build, so `supervision` does not depend on it at
+  install time.
 - `packages/core/` is the DOM-free, platform-neutral core package. It owns
   detections, rectangles, masks, detection timelines, memory-backed sources,
   retention policies, source composition, picking contracts, style contracts,
@@ -188,6 +192,9 @@ Run from the repository root:
 - `npm run package:tarball`
 - `npm run package:tarball:smoke`
 - `npm run package:publish:dry-run`
+- `npm run trackers:pack`
+- `npm run trackers:pack:smoke`
+- `npm run trackers:publish:dry-run`
 
 `package:tarball` builds the core and browser packages and writes one portable
 `artifacts/supervision-<version>.tgz` with the internal core bundled inside.
@@ -200,6 +207,13 @@ directly, in two ways: publishing a GitHub Release publishes the release tag's
 version, and a manual run publishes the version `packages/web/package.json`
 carries, then tags it and creates its GitHub Release. See
 [`npm-release.md`](npm-release.md) before releasing or modifying it.
+
+`trackers:pack` builds the trackers and writes
+`artifacts/trackers/supervision-js-trackers-<version>.tgz`;
+`trackers:pack:smoke` checks its contents and imports and requires it from a
+temporary consumer. The **Publish trackers package** workflow
+(`.github/workflows/publish-trackers.yml`) publishes that archive from a manual
+run on `main`. See [`npm-release.md`](npm-release.md).
 
 `eval:demo` measures the running demo over the Chrome DevTools Protocol:
 painting while nothing moves, detection sync, transport latency, gesture stress,
