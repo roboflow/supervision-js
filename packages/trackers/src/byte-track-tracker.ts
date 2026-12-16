@@ -39,6 +39,7 @@ export function createByteTrackTracker(
     options.minimumConsecutiveFrames ?? 2,
     "minimumConsecutiveFrames",
   );
+  const assignIdOnSpawn = options.assignIdOnSpawn ?? false;
   const minimumIouThreshold = options.minimumIouThreshold ?? 0.1;
   const highConfidenceDetectionThreshold =
     options.highConfidenceDetectionThreshold ?? 0.6;
@@ -123,7 +124,17 @@ export function createByteTrackTracker(
       for (const detectionIndex of firstStage.unmatchedDetectionIndexes) {
         const detection = detections[detectionIndex]!;
         if ((detection.confidence ?? 1) >= trackActivationThreshold) {
-          tracks.push(new KalmanBoxTrack(detection, true));
+          const track = new KalmanBoxTrack(detection, true);
+          // Opt-in: the spawning detection already meets minimumConsecutiveFrames 1.
+          if (
+            assignIdOnSpawn &&
+            track.successfulUpdates >= minimumConsecutiveFrames
+          ) {
+            track.trackerId = nextTrackerId;
+            nextTrackerId += 1;
+            assignments.set(detectionIndex, track.trackerId);
+          }
+          tracks.push(track);
         }
       }
 

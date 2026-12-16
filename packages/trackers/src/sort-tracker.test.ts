@@ -36,6 +36,24 @@ describe("createSortTracker", () => {
     ]);
   });
 
+  it("assigns an ID on the spawn frame when asked to", () => {
+    const tracker = createSortTracker({
+      assignIdOnSpawn: true,
+      minimumConsecutiveFrames: 1,
+    });
+
+    tracker.update([detection(0, 10)], 0);
+    expect(
+      tracker.update([detection(0, 10), detection(1, 100)], 1).assignments,
+    ).toEqual([
+      { detectionIndex: 0, trackerId: 0 },
+      { detectionIndex: 1, trackerId: 1 },
+    ]);
+    expect(tracker.update([detection(0, 100)], 2).assignments).toEqual([
+      { detectionIndex: 0, trackerId: 1 },
+    ]);
+  });
+
   it("keeps identity across motion and input-order changes", () => {
     const tracker = createSortTracker();
     tracker.update([detection(0, 10), detection(1, 100)], 0);

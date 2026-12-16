@@ -38,6 +38,12 @@ export interface SortTrackingOptions {
   readonly trackActivationThreshold?: number;
   readonly minimumConsecutiveFrames?: number;
   readonly minimumIouThreshold?: number;
+  /**
+   * Gives a track its ID on the frame it starts when that first detection already meets
+   * `minimumConsecutiveFrames`, which only `1` allows. Off by default, as in roboflow/trackers,
+   * where a track's first ID arrives with its second detection.
+   */
+  readonly assignIdOnSpawn?: boolean;
 }
 
 export interface ByteTrackTrackingOptions {
@@ -47,6 +53,12 @@ export interface ByteTrackTrackingOptions {
   readonly minimumConsecutiveFrames?: number;
   readonly minimumIouThreshold?: number;
   readonly highConfidenceDetectionThreshold?: number;
+  /**
+   * Gives a track its ID on the frame it starts when that first detection already meets
+   * `minimumConsecutiveFrames`, which only `1` allows. Off by default, as in roboflow/trackers,
+   * where a track's first ID arrives with its second detection.
+   */
+  readonly assignIdOnSpawn?: boolean;
 }
 
 export interface CBIoUTrackingOptions {
@@ -61,6 +73,12 @@ export interface CBIoUTrackingOptions {
   readonly instantFirstFrameActivation?: boolean;
   readonly bufferRatioFirst?: number;
   readonly bufferRatioSecond?: number;
+  /**
+   * Gives a track its ID on the frame it starts when that first detection already meets
+   * `minimumConsecutiveFrames`, which only `1` allows. Off by default, as in roboflow/trackers,
+   * where a track's first ID arrives with its second detection.
+   */
+  readonly assignIdOnSpawn?: boolean;
 }
 
 export interface OCSortTrackingOptions {
