@@ -3817,6 +3817,23 @@ describe("pixi interaction layer", () => {
       expect(onGroupCommit).not.toHaveBeenCalled();
     });
 
+    it("reports nothing on a click when the host already selected that member alone", () => {
+      const { layer, send, selection } = setup();
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      // The host narrows the selection itself before the release reaches the renderer.
+      layer.setSelectedDetection({
+        detectionId: 1,
+        target: DetectionPickTarget.Label,
+      });
+      const before = layer.getState().selectedPicks;
+      send("pointerup", 46, 45, 16);
+      send("pointertap", 46, 45, 16);
+      expect(selection()).toEqual([1]);
+      // No new selection, so no selection callback either.
+      expect(layer.getState().selectedPicks).toBe(before);
+    });
+
     it("moves a group whose other members are locked as a group", () => {
       const { layer, onCommit, onGroupCommit, send, selection } = setup();
       layer.setSelectedDetection({ detectionIds: [1, "locked"] });

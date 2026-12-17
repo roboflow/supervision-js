@@ -697,7 +697,16 @@ export function createPixiInteractionLayer(options: {
             followDetectionPickAcrossFrames(click.pick, activeFrame),
           );
           if (current && click.kind === "add") toggleSelectedPick(current);
-          else if (current) setSelectedPick(current);
+          // A host may have selected it alone already, maybe with another
+          // target on the same detection: that is this click's selection.
+          else if (
+            current &&
+            !(
+              selectedPicks.length === 1 &&
+              haveSameDetectionPickIdentities(selectedPicks, [current])
+            )
+          )
+            setSelectedPick(current);
         }
       }
       notifyStateChange();
