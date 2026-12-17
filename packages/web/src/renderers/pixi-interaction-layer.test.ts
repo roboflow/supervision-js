@@ -561,14 +561,17 @@ describe("pixi interaction layer", () => {
         pointerId: 1,
       });
       display.emit("pointerdown", press);
-      expect(layer.getState().selectedPicks).toEqual([]);
+      // Shift on a box's resize handle resizes from the center if dragged, so
+      // its click toggles the selection at the release instead.
+      const resizes = geometry === "box";
+      expect(layer.getState().selectedPicks).toHaveLength(resizes ? 1 : 0);
       display.emit("pointerup", press);
       display.emit("pointertap", press);
       expect(layer.getState().selectedPicks).toEqual([]);
       expect(editingEngine.getState().kind).toBe(
         AnnotationGestureStateKind.Idle,
       );
-      expect(beginHandleDrag).not.toHaveBeenCalled();
+      expect(beginHandleDrag).toHaveBeenCalledTimes(resizes ? 1 : 0);
       layer.destroy();
     },
   );
@@ -3470,6 +3473,246 @@ describe("pixi interaction layer", () => {
 
     expect(layer.getState().selectedPick?.detection.id).toBe("player-1");
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  describe("with a creation tool set", () => {
+    const boxes: DetectionFrame = {
+      ...frame,
+      detections: [
+        { id: "selected", rect: { x: 40, y: 40, width: 40, height: 40 } },
+        { id: "other", rect: { x: 120, y: 40, width: 40, height: 40 } },
+        {
+          id: "locked",
+          locked: true,
+          rect: { x: 40, y: 110, width: 30, height: 30 },
+        },
+        {
+          id: "mask",
+          mask: encodeBinaryMask(new Uint8Array([1]), 1, 1),
+          rect: { x: 150, y: 120, width: 20, height: 20 },
+        },
+      ],
+    };
+    const setup = (
+      geometry = AnnotationGeometryKind.Box,
+      wrap = (engine: AnnotationEditingEngine) => engine,
+      moveSelectedWithCreationTool = true,
+    ) => {
+      const onCommit = vi.fn();
+      const editingEngine = createAnnotationEditingEngine({ onCommit });
+      const layer = createPixiInteractionLayer({
+        Container: FakeContainer as never,
+        Rectangle: FakeRectangle as never,
+        canInteract: () => true,
+        detectionTimeline: createTimeline(boxes),
+        editingEngine: wrap(editingEngine),
+        interaction: {
+          mode: MediaInteractionMode.Always,
+          multiSelect: true,
+          moveSelectedWithCreationTool,
+        },
+        pickMaskDetectionAtPoint: (point) =>
+          point.x === 150 && point.y === 120
+            ? {
+                detection: boxes.detections[3]!,
+                detectionIndex: 3,
+                frame: boxes,
+                mediaTime: boxes.mediaTime,
+                point,
+                target: DetectionPickTarget.Mask,
+              }
+            : null,
+      });
+      const display = layer.createDisplay({
+        width: 200,
+        height: 160,
+      }) as FakeContainer;
+      layer.drawFrame(frame.mediaTime);
+      editingEngine.setCreationTool({
+        geometry,
+        createDetection: (value) =>
+          geometry === AnnotationGeometryKind.Box
+            ? { id: "created", rect: value as Rect }
+            : { id: "created", polygon: { points: value as Point[] } },
+      });
+      const send = (type: string, x: number, y: number, timeStamp = 0) =>
+        display.emit(
+          type,
+          createPointerEvent(display, x, y, {
+            button: 0,
+            pointerId: 1,
+            timeStamp,
+          }),
+        );
+      return { display, editingEngine, layer, onCommit, send };
+    };
+
+    it("moves the selected detection on a press on its body", () => {
+      const { display, editingEngine, layer, onCommit, send } = setup();
+      layer.setSelectedDetection({ detectionId: "selected" });
+      send("pointermove", 45, 45);
+      expect(display.cursor).toBe("move");
+      send("pointermove", 120, 40);
+      expect(display.cursor).toBe("crosshair");
+
+      send("pointerdown", 45, 45);
+      expect(editingEngine.getState().kind).toBe(
+        AnnotationGestureStateKind.Moving,
+      );
+      send("globalpointermove", 65, 45, 16);
+      send("pointerup", 65, 45, 400);
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+        {
+          id: "selected",
+          rect: { x: 60, y: 40, width: 40, height: 40 },
+        },
+        boxes.detections[0],
+      );
+      expect(
+        layer.getState().selectedPicks.map((pick) => pick.detection.id),
+      ).toEqual(["selected"]);
+      expect(editingEngine.hasCreationTool()).toBe(true);
+    });
+
+    it("moves any selected detection, not only the primary one", () => {
+      const { editingEngine, layer, onCommit, send } = setup();
+      layer.setSelectedDetection({ detectionIds: ["selected", "other"] });
+      expect(layer.getState().selectedPick?.detection.id).toBe("other");
+      send("pointerdown", 45, 45);
+      expect(editingEngine.getState()).toMatchObject({
+        activeDetectionId: "selected",
+        kind: AnnotationGestureStateKind.Moving,
+      });
+      send("globalpointermove", 45, 65, 16);
+      send("pointerup", 45, 65, 400);
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+        { id: "selected", rect: { x: 40, y: 60, width: 40, height: 40 } },
+        boxes.detections[0],
+      );
+    });
+
+    it("keeps creating on the selected detection unless the host opts in", () => {
+      const { display, editingEngine, layer, send } = setup(
+        AnnotationGeometryKind.Box,
+        undefined,
+        false,
+      );
+      layer.setSelectedDetection({ detectionId: "selected" });
+      send("pointermove", 45, 45);
+      expect(display.cursor).toBe("crosshair");
+      send("pointerdown", 45, 45);
+      expect(editingEngine.getState().kind).toBe(
+        AnnotationGestureStateKind.Creating,
+      );
+    });
+
+    it("keeps creating with an engine that cannot move while a tool is set", () => {
+      const { editingEngine, layer, send } = setup(
+        AnnotationGeometryKind.Box,
+        (engine) => ({ ...engine, beginMove: undefined }),
+      );
+      layer.setSelectedDetection({ detectionId: "selected" });
+      send("pointerdown", 45, 45);
+      expect(editingEngine.getState().kind).toBe(
+        AnnotationGestureStateKind.Creating,
+      );
+    });
+
+    it("starts a new annotation everywhere else", () => {
+      const { display, editingEngine, layer, onCommit, send } = setup();
+      layer.setSelectedDetection({ detectionId: "selected" });
+      // Another detection, a selected locked one or mask, and empty media.
+      for (const [x, y, select] of [
+        [120, 40, "selected"],
+        [40, 110, "locked"],
+        [150, 120, "mask"],
+        [170, 140, "selected"],
+      ] as const) {
+        layer.setSelectedDetection({ detectionId: select });
+        send("pointermove", x, y);
+        expect(display.cursor).toBe("crosshair");
+        send("pointerdown", x, y);
+        expect(editingEngine.getState().kind).toBe(
+          AnnotationGestureStateKind.Creating,
+        );
+        send("globalpointermove", x - 30, y - 30, 16);
+        send("pointerup", x - 30, y - 30, 400);
+      }
+      expect(onCommit).toHaveBeenCalledTimes(4);
+      for (const [detection, previous] of onCommit.mock.calls)
+        expect([detection.id, previous]).toEqual(["created", null]);
+    });
+
+    it("keeps a multi-click draft's presses over the selected detection", () => {
+      const { editingEngine, layer, send } = setup(
+        AnnotationGeometryKind.Polygon,
+      );
+      layer.setSelectedDetection({ detectionId: "selected" });
+      send("pointerdown", 170, 140);
+      send("pointerup", 170, 140);
+      send("pointerdown", 45, 45, 400);
+      send("pointerup", 45, 45, 401);
+      expect(editingEngine.getState()).toMatchObject({
+        kind: AnnotationGestureStateKind.Creating,
+        preview: {
+          polygon: {
+            points: [
+              { x: 170, y: 140 },
+              { x: 45, y: 45 },
+              { x: 45, y: 45 },
+            ],
+          },
+        },
+      });
+    });
+  });
+
+  it("resizes a selected box about its center on a Shift drag of its corner, and toggles it on a Shift click", () => {
+    const onCommit = vi.fn();
+    const editingEngine = createAnnotationEditingEngine({ onCommit });
+    const box = { id: "box", rect: { x: 50, y: 50, width: 40, height: 20 } };
+    const layer = createPixiInteractionLayer({
+      Container: FakeContainer as never,
+      Rectangle: FakeRectangle as never,
+      canInteract: () => true,
+      detectionTimeline: createTimeline({ ...frame, detections: [box] }),
+      editingEngine,
+      interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
+    });
+    const display = layer.createDisplay({
+      width: 120,
+      height: 100,
+    }) as FakeContainer;
+    layer.drawFrame(frame.mediaTime);
+    layer.setSelectedDetection({ detectionId: "box" });
+    const send = (type: string, x: number, y: number) =>
+      display.emit(
+        type,
+        createPointerEvent(display, x, y, {
+          button: 0,
+          pointerId: 1,
+          shiftKey: true,
+        }),
+      );
+    const selection = () =>
+      layer.getState().selectedPicks.map((pick) => pick.detection.id);
+
+    // The south-east corner, which also lies on the box.
+    send("pointerdown", 70, 60);
+    send("globalpointermove", 80, 65);
+    send("pointerup", 80, 65);
+    send("pointertap", 80, 65);
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+      { ...box, rect: { x: 50, y: 50, width: 60, height: 30 } },
+      box,
+    );
+    expect(selection()).toEqual(["box"]);
+
+    send("pointerdown", 70, 60);
+    send("pointerup", 70, 60);
+    send("pointertap", 70, 60);
+    expect(onCommit).toHaveBeenCalledOnce();
+    expect(selection()).toEqual([]);
   });
 });
 

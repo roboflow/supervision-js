@@ -177,6 +177,11 @@ export function createPixiInteractionLayer(options: {
   } | null = null;
   const handledPresses = new Map<number | undefined, AnnotationPointerInput>();
   let suppressedTap: AnnotationPointerInput | null = null;
+  /** A Shift press on a selected box's resize handle toggles this pick if it ends as a click. */
+  let shiftClickToggle: {
+    readonly input: AnnotationPointerInput;
+    readonly pick: DetectionPickResult;
+  } | null = null;
   let defaultPress: {
     kind: "editing" | "marquee";
     input: AnnotationPointerInput;
@@ -494,6 +499,7 @@ export function createPixiInteractionLayer(options: {
   function handlePointerDown(event: PixiInteractionPointerEvent) {
     if (captureReleased) pointerCancel(defaultPress?.input.pointerId);
     handledPresses.delete(event.pointerId);
+    shiftClickToggle = null;
     if (suppressedTap && samePointer(suppressedTap, event))
       suppressedTap = null;
     if (
@@ -554,36 +560,44 @@ export function createPixiInteractionLayer(options: {
         return;
       }
 
-      if (
+      const engine = options.editingEngine;
+      const togglesSelection =
         options.interaction.multiSelect &&
         event.shiftKey &&
         handle?.kind !== AnnotationHandleKind.Rotate &&
         pick &&
-        !options.editingEngine.hasCreationTool() &&
-        options.editingEngine.getState().kind ===
-          AnnotationGestureStateKind.Idle
-      ) {
+        !engine.hasCreationTool() &&
+        engine.getState().kind === AnnotationGestureStateKind.Idle;
+      // Shift on a box's resize handle resizes the box about its center, so
+      // the selection toggles only if the press ends without moving it.
+      const resizesFromCenter =
+        handle?.kind === AnnotationHandleKind.Resize &&
+        selected?.rect !== undefined;
+      if (togglesSelection && !resizesFromCenter) {
         // Selection modifiers must run before the editing engine captures a
         // move. The following pointertap belongs to this same toggle.
         toggleSelectedPick(pick);
         suppressedTap = input;
         return;
       }
+      shiftClickToggle = togglesSelection && pick ? { input, pick } : null;
 
       // Keep selection owned by this layer. The editing engine deliberately
       // treats a click as a cancelled move, so it cannot establish selection
       // itself; selecting here also makes resize handles available on the next
       // gesture.
-      if (pick && !handle && !options.editingEngine.hasCreationTool()) {
+      if (pick && !handle && !engine.hasCreationTool()) {
         setSelectedPick(pick);
       }
       const press = { kind: "editing" as const, input };
       defaultPress = press;
       rememberEditingPointer(input);
       if (handle && selected) {
-        options.editingEngine.beginHandleDrag(selected, handle, input);
+        engine.beginHandleDrag(selected, handle, input);
+      } else if (pick && !handle && movesWithCreationTool(pick)) {
+        engine.beginMove!(pick, input);
       } else {
-        options.editingEngine.pointerDown(input, pick);
+        engine.pointerDown(input, pick);
       }
       if (defaultPress === press) capturePress(press);
       suppressedTap = input;
@@ -621,13 +635,24 @@ export function createPixiInteractionLayer(options: {
       });
     }
     const editingEngine = options.editingEngine;
+    const toggle = shiftClickToggle;
+    shiftClickToggle = null;
     if (
       editingEngine &&
       editingEngine.getState().kind !== AnnotationGestureStateKind.Idle
     ) {
+      const before = editingEngine.getState();
       const input = toPointerInput(event, getPoint(event));
       rememberEditingPointer(input);
       editingEngine.pointerUp(input);
+      // A resize handle that never moved leaves no preview: the press was a click.
+      if (
+        toggle &&
+        samePointer(toggle.input, event) &&
+        before.kind === AnnotationGestureStateKind.Resizing &&
+        before.preview === null
+      )
+        toggleSelectedPick(toggle.pick);
       notifyStateChange();
     }
     if (press) releasePress(press);
@@ -722,6 +747,7 @@ export function createPixiInteractionLayer(options: {
       editingPointer = null;
     if (press) defaultPress = null;
     captureReleased = false;
+    shiftClickToggle = null;
     const tap = suppressedTap;
     if (press && tap && samePointer(tap, { pointerId })) suppressedTap = null;
     if (press?.kind === "marquee") {
@@ -1156,11 +1182,40 @@ export function createPixiInteractionLayer(options: {
       (hoveredPick ? hoverCursor(hoveredPick) : resolveIdleCursor());
   }
 
-  /** Editable geometry drags, so it advertises `move`; a keypoint is a point target. */
+  /**
+   * Editable geometry drags, so it advertises `move`; a keypoint is a point
+   * target. With a creation tool, a press creates everywhere it does not move
+   * a selected detection, so it advertises creation there.
+   */
   function hoverCursor(pick: DetectionPickResult) {
+    if (options.editingEngine?.hasCreationTool())
+      return movesWithCreationTool(pick) ? "move" : resolveIdleCursor();
     if (!options.editingEngine || pick.detection.locked || pick.detection.mask)
       return "pointer";
     return pick.target === DetectionPickTarget.Keypoint ? "pointer" : "move";
+  }
+
+  /**
+   * With `moveSelectedWithCreationTool` and a creation tool set, a selected
+   * detection stays editable: a press on its body moves it instead of starting
+   * a new annotation, as handles take their press ahead of the tool. A
+   * multi-click draft keeps every press.
+   */
+  function movesWithCreationTool(pick: DetectionPickResult) {
+    const engine = options.editingEngine;
+    if (
+      !options.interaction.moveSelectedWithCreationTool ||
+      !engine?.beginMove ||
+      !engine.hasCreationTool() ||
+      engine.getState().kind !== AnnotationGestureStateKind.Idle ||
+      pick.detection.locked ||
+      pick.detection.mask
+    )
+      return false;
+    const key = createSelectionKey(pick);
+    return selectedPicks.some(
+      (candidate) => createSelectionKey(candidate) === key,
+    );
   }
 
   function resolveIdleCursor() {
