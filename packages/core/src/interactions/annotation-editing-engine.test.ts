@@ -1106,6 +1106,145 @@ describe("annotation editing engine", () => {
     );
   });
 
+  describe("a group move", () => {
+    const mediaDimensions = { width: 100, height: 80 };
+    const a = { id: "a", rect: { x: 20, y: 20, width: 20, height: 20 } };
+    // Five pixels from the right edge.
+    const b = { id: "b", rect: { x: 85, y: 20, width: 20, height: 20 } };
+    // No rect: a single move does not bound it, and neither does a group.
+    const c = {
+      id: "c",
+      polygon: {
+        points: [
+          { x: 80, y: 50 },
+          { x: 95, y: 50 },
+          { x: 95, y: 60 },
+        ],
+      },
+    };
+    const locked = { ...b, id: "locked", locked: true };
+    const mask = {
+      id: "mask",
+      mask: {
+        counts: "04",
+        encoding: DetectionMaskEncoding.CompressedRle,
+        height: 80,
+        width: 100,
+      },
+      rect: { x: 50, y: 70, width: 10, height: 10 },
+    };
+    const pickA = {
+      detection: a,
+      detectionIndex: 0,
+      frame: { detections: [a, b, c, locked, mask], mediaTime: 0 },
+      mediaTime: 0,
+      point: { x: 20, y: 20 },
+      target: DetectionPickTarget.Box,
+    };
+    const press = { point: { x: 20, y: 20 }, timestamp: 0, mediaDimensions };
+    const setup = (group = true) => {
+      const onCommit = vi.fn();
+      const onGroupCommit = vi.fn();
+      const onFastTranslate = vi.fn();
+      const onCancel = vi.fn();
+      const engine = createAnnotationEditingEngine({
+        onCancel,
+        onCommit,
+        onFastTranslate,
+        ...(group ? { onGroupCommit } : {}),
+      });
+      return { engine, onCancel, onCommit, onFastTranslate, onGroupCommit };
+    };
+
+    it("moves every companion by the pointer, each kept inside the media on its own", () => {
+      const { engine, onCommit, onFastTranslate, onGroupCommit } = setup();
+      engine.beginMove!(pickA, press, [b, c, locked, mask]);
+      // Locked and mask companions stay put.
+      expect(engine.getState()).toMatchObject({
+        activeDetectionId: "a",
+        groupPreviews: [b, c],
+        kind: AnnotationGestureStateKind.Moving,
+        preview: null,
+      });
+      engine.pointerMove({ point: { x: 22, y: 20 }, timestamp: 8 });
+      expect(engine.getState().preview).toBeNull();
+      expect(onFastTranslate).not.toHaveBeenCalled();
+
+      engine.pointerMove({ point: { x: 35, y: 20 }, timestamp: 16 });
+      const moved = [
+        { ...b, rect: { ...b.rect, x: 90 } },
+        {
+          ...c,
+          polygon: {
+            points: c.polygon.points.map(({ x, y }) => ({ x: x + 15, y })),
+          },
+        },
+      ];
+      expect(engine.getState()).toMatchObject({
+        groupPreviews: moved,
+        preview: { ...a, rect: { ...a.rect, x: 35 } },
+      });
+      // Companions first, each with its own delta, then the pressed one.
+      expect(onFastTranslate.mock.calls).toEqual([
+        ["b", 5, 0],
+        ["c", 15, 0],
+        ["a", 15, 0],
+      ]);
+
+      engine.pointerUp({ point: { x: 35, y: 20 }, timestamp: 32 });
+      expect(onGroupCommit).toHaveBeenCalledExactlyOnceWith([
+        { detection: { ...a, rect: { ...a.rect, x: 35 } }, previous: a },
+        { detection: moved[0], previous: b },
+        { detection: moved[1], previous: c },
+      ]);
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(engine.getState().groupPreviews).toBeUndefined();
+    });
+
+    it("stays a group when every companion is refused", () => {
+      const { engine, onCommit, onGroupCommit } = setup();
+      engine.beginMove!(pickA, press, [locked]);
+      expect(engine.getState().groupPreviews).toEqual([]);
+      engine.pointerMove({ point: { x: 30, y: 20 }, timestamp: 16 });
+      engine.pointerUp({ point: { x: 30, y: 20 }, timestamp: 32 });
+      expect(onGroupCommit).toHaveBeenCalledExactlyOnceWith([
+        { detection: { ...a, rect: { ...a.rect, x: 30 } }, previous: a },
+      ]);
+      expect(onCommit).not.toHaveBeenCalled();
+    });
+
+    it("commits nothing for a click and nothing once cancelled", () => {
+      const { engine, onCancel, onCommit, onGroupCommit } = setup();
+      engine.beginMove!(pickA, press, [b]);
+      engine.pointerUp({ point: { x: 21, y: 20 }, timestamp: 16 });
+      engine.beginMove!(pickA, press, [b]);
+      engine.pointerMove({ point: { x: 40, y: 20 }, timestamp: 16 });
+      engine.keyDown("Escape");
+      expect(engine.getState()).toMatchObject({
+        kind: AnnotationGestureStateKind.Idle,
+        preview: null,
+      });
+      expect(engine.getState().groupPreviews).toBeUndefined();
+      engine.pointerUp({ point: { x: 40, y: 20 }, timestamp: 32 });
+      expect(onCancel).toHaveBeenCalledOnce();
+      expect(onGroupCommit).not.toHaveBeenCalled();
+      expect(onCommit).not.toHaveBeenCalled();
+    });
+
+    it("moves the pressed detection alone for a host without onGroupCommit", () => {
+      const { engine, onCommit, onFastTranslate } = setup(false);
+      engine.beginMove!(pickA, press, [b]);
+      expect(engine.getState().groupPreviews).toBeUndefined();
+      engine.pointerMove({ point: { x: 30, y: 20 }, timestamp: 16 });
+      expect(onFastTranslate.mock.calls).toEqual([["a", 10, 0]]);
+      engine.pointerUp({ point: { x: 30, y: 20 }, timestamp: 32 });
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+        { ...a, rect: { ...a.rect, x: 30 } },
+        a,
+      );
+    });
+  });
+
   it("fits a previously oversized box inside the media when moving it", () => {
     const engine = createAnnotationEditingEngine();
     const detection = {

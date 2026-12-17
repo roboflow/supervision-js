@@ -55,6 +55,7 @@ export type {
   AnnotationFrameMutationListener,
   AnnotationGuideContext,
   AnnotationGuideExtent,
+  AnnotationGroupCommit,
   AnnotationHandleDefinition,
   AnnotationHandleOptions,
   AnnotationModifierKeys,

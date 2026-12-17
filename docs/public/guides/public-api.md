@@ -497,6 +497,24 @@ them, and every other press starts a new annotation, or adds a point to an open
 multi-click draft. The renderer then shows the creation cursor everywhere off
 the selection's handles, over detections too.
 
+Pass `onGroupCommit` to `createAnnotationEditingEngine()` to move a whole
+multi-selection. With no creation tool set, a press without Shift off the
+handles on one member moves every member by the pointer's delta. Each member is kept inside the media on
+its own as a single move keeps it, so a member at an edge stops while the
+others go on; locked and mask members stay put. On release the engine calls
+`onGroupCommit` once with every moved detection and the one it replaces, the
+pressed one first, and not `onCommit`: apply them as one edit. A press
+released without moving selects that member alone, as before. During the move
+`engine.getState().groupPreviews` holds the other members as they move,
+`onFastTranslate` fires once per moved detection with its own delta, the
+pressed detection last, and the renderer hides every moving detection behind
+its preview. The renderer moves a group only when no other detection in the
+frame shares a member's id, compared as strings; otherwise, and for an engine
+without `onGroupCommit`, the pressed member moves alone. A custom engine
+receives the other members as `beginMove`'s third argument. As for a single
+move, a host that changes the displayed frame during a move cancels it with
+`engine.cancel()`.
+
 Use `interaction.onPointerPress` when a host gesture needs the renderer's
 resolved target before selection or editing begins. It receives normalized
 `input`, the visible composed `pick` (including labels and masks, or `null`
