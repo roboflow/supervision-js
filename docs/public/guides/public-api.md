@@ -400,7 +400,7 @@ A selected polygon or polyline takes its vertex handles from
 to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle
 `fill` and `stroke`. `selectionHandle.hideWhileDragging: true` stops drawing
 the handles of the annotation being moved, resized, reshaped or rotated, from
-the first pointer move that changes it until release. A keypoint drag keeps
+the first pointer move that produces a preview until release. A keypoint drag keeps
 them, and so do the other selected annotations.
 
 `AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.

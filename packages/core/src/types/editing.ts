@@ -385,7 +385,7 @@ export interface AnnotationOverlayStyle {
     readonly vertexShape?: "circle" | "square";
     /**
      * Stops drawing the handles of the annotation being dragged, from the
-     * first pointer move that changes its preview until the gesture ends:
+     * first pointer move that produces a preview until the gesture ends:
      * moving the whole annotation, a box corner or side, a polygon or polyline
      * vertex (an inserted one too), or the rotation handle. A keypoint drag
      * keeps them, and other selected annotations keep theirs. Hidden handles
