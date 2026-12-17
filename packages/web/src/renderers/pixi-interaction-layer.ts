@@ -187,6 +187,8 @@ export function createPixiInteractionLayer(options: {
     readonly input: AnnotationPointerInput;
     readonly pick: DetectionPickResult;
     readonly kind: "deselect" | "add" | "select";
+    /** The selection at the press, which a `select` replaces only if unchanged. */
+    readonly selection?: readonly DetectionPickResult[];
   } | null = null;
   let defaultPress: {
     kind: "editing" | "marquee";
@@ -626,7 +628,12 @@ export function createPixiInteractionLayer(options: {
       // as a click; an engine that moves the member alone selects it now.
       if (selects && companions) {
         if (engine.getState().groupPreviews)
-          clickSelection = { input, pick, kind: "select" };
+          clickSelection = {
+            input,
+            pick,
+            kind: "select",
+            selection: selectedPicks,
+          };
         else setSelectedPick(pick);
       }
       if (defaultPress === press) capturePress(press);
@@ -697,10 +704,15 @@ export function createPixiInteractionLayer(options: {
             followDetectionPickAcrossFrames(click.pick, activeFrame),
           );
           if (current && click.kind === "add") toggleSelectedPick(current);
-          // A host may have selected it alone already, maybe with another
-          // target on the same detection: that is this click's selection.
+          // A selection the host made during the press keeps what it chose,
+          // and one that already holds just this detection, maybe as another
+          // target, is this click's selection.
           else if (
             current &&
+            haveSameDetectionPickIdentities(
+              click.selection ?? [],
+              selectedPicks,
+            ) &&
             !(
               selectedPicks.length === 1 &&
               haveSameDetectionPickIdentities(selectedPicks, [current])

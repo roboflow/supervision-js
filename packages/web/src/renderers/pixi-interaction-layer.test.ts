@@ -3834,6 +3834,16 @@ describe("pixi interaction layer", () => {
       expect(layer.getState().selectedPicks).toBe(before);
     });
 
+    it("keeps a selection the host made during a member's click", () => {
+      const { layer, send, selection } = setup();
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      layer.setSelectedDetection({ detectionIds: [1, "b", "locked"] });
+      send("pointerup", 46, 45, 16);
+      send("pointertap", 46, 45, 16);
+      expect(selection()).toEqual([1, "b", "locked"]);
+    });
+
     it("moves a group whose other members are locked as a group", () => {
       const { layer, onCommit, onGroupCommit, send, selection } = setup();
       layer.setSelectedDetection({ detectionIds: [1, "locked"] });
