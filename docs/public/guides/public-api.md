@@ -404,9 +404,10 @@ the same way. `selectionHandle.sideAlpha` fades the handle of a box side that
 resizes along its whole length; at 0 the side shows no handle and still
 resizes from anywhere along it. `selectionHandle.centerMark`, a stroke, draws
 a small crosshair at a selected box's center. `selectionHandle.hideWhileDragging: true` stops drawing
-the handles of the annotation being moved, resized, reshaped or rotated, from
-the first pointer move that produces a preview until release. A keypoint drag keeps
-them, and so do the other selected annotations.
+the handles of the annotation being moved, resized, reshaped or rotated until
+release: from the press for a whole-annotation move, and from the first
+pointer move that produces a preview for a handle. A keypoint drag keeps them,
+and so do the other selected annotations.
 
 `AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
 By default it spans the media while the engine has a creation tool. Set

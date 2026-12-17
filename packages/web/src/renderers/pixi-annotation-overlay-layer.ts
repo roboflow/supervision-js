@@ -642,8 +642,13 @@ function drawSelectionHandles(
       getAnnotationHandles(source, context.viewportScale);
     // Hidden handles still count toward the bounds, so the surface keeps its
     // size through the drag.
+    // A whole-annotation drag hides them from the press; a handle drag from
+    // its first move, so a click on a vertex or side never blinks them.
+    const moving =
+      state?.kind === AnnotationGestureStateKind.Moving &&
+      state.activeDetectionId === detection.id;
     const hidden =
-      preview !== null &&
+      (moving || preview !== null) &&
       style.selectionHandle.hideWhileDragging === true &&
       handles.find(({ id }) => id === state?.activeHandleId)?.kind !==
         AnnotationHandleKind.Keypoint;

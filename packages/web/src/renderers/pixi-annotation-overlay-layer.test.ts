@@ -1373,6 +1373,61 @@ describe("Pixi annotation overlay presentation", () => {
       expect(hidden.graphics.circle).toHaveBeenCalledTimes(6);
     });
 
+    it("hides a pressed body's handles at once and a handle's on its first move", () => {
+      const hidden = overlay(true);
+      const shown = overlay(false);
+      // A body press, not moved yet: the box's handles go, the triangle keeps its own.
+      state = {
+        activeDetectionId: "box-2",
+        activeHandleId: null,
+        kind: AnnotationGestureStateKind.Moving,
+        preview: null,
+      };
+      hidden.draw([triangle, box]);
+      expect(hidden.graphics.circle).toHaveBeenCalledTimes(6);
+      shown.draw([triangle, box]);
+      expect(shown.graphics.circle).toHaveBeenCalledTimes(14);
+
+      // A rotation press, not moved yet, keeps the handle and its stem.
+      const obb = {
+        id: "obb-1",
+        orientedBox: {
+          points: [
+            { x: 160, y: 120 },
+            { x: 240, y: 120 },
+            { x: 240, y: 180 },
+            { x: 160, y: 180 },
+          ] as const,
+        },
+      };
+      state = {
+        activeDetectionId: "obb-1",
+        activeHandleId: "obb-rotate",
+        kind: AnnotationGestureStateKind.Rotating,
+        preview: null,
+      };
+      hidden.draw([obb]);
+      shown.draw([obb]);
+      expect(hidden.graphics.circle.mock.calls).toEqual(
+        shown.graphics.circle.mock.calls,
+      );
+      expect(hidden.graphics.moveTo).toHaveBeenCalledTimes(1);
+
+      // A body press on the oriented box hides its handles and stem.
+      state = {
+        ...state,
+        activeHandleId: null,
+        kind: AnnotationGestureStateKind.Moving,
+      };
+      hidden.draw([obb]);
+      expect(hidden.graphics.circle).not.toHaveBeenCalled();
+      expect(hidden.graphics.moveTo).not.toHaveBeenCalled();
+
+      state = idle;
+      hidden.draw([triangle, box]);
+      expect(hidden.graphics.circle).toHaveBeenCalledTimes(14);
+    });
+
     it("hides only the dragged annotation's handles, once its preview moves", () => {
       const hidden = overlay(true);
       const side = {

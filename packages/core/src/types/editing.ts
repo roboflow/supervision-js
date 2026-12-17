@@ -416,10 +416,11 @@ export interface AnnotationOverlayStyle {
       AnnotationStyleContext
     >;
     /**
-     * Stops drawing the handles of the annotation being dragged, from the
-     * first pointer move that produces a preview until the gesture ends:
-     * moving the whole annotation, a box corner or side, a polygon or polyline
-     * vertex (an inserted one too), or the rotation handle. A keypoint drag
+     * Stops drawing the handles of the annotation being dragged until the
+     * gesture ends: from the press for a move of the whole annotation (a press
+     * that ends as a click too), and from the first pointer move that produces
+     * a preview for a box corner or side, a polygon or polyline vertex (an
+     * inserted one too), or the rotation handle. A keypoint drag
      * keeps them, and other selected annotations keep theirs. Hidden handles
      * still count toward the overlay bounds, so the drawing surface keeps its
      * size. Defaults to `false`.
