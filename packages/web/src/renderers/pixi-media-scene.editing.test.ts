@@ -1361,6 +1361,84 @@ describe("editing gestures in the Pixi media scene", () => {
     expect([labelX("first"), labelX("second")]).toEqual([80, 1235]);
     renderer.destroy();
   });
+
+  it.each(["commit", "cancel"])(
+    "settles a group's heatmaps when the %s starts the next press on a member",
+    async (ending) => {
+      resetMocks();
+      const { annotationRenderers } = await import("supervision-js-core");
+      domMock.getContext.mockReturnValue({
+        createImageData: (width: number, height: number) => ({
+          data: new Uint8ClampedArray(4 * width * height),
+        }),
+        drawImage: vi.fn(),
+        putImageData: vi.fn(),
+      });
+      const [first, second, still] = [100, 200, 300].map((x, index) => {
+        const rect = { x, y: 100, width: 40, height: 40 };
+        return {
+          id: ["A", "B", "C"][index],
+          rect,
+          heatmap: { bounds: rect, width: 1, height: 1, values: [0.8] },
+        } as Detection;
+      });
+      const frame = {
+        detections: [first!, second!, still!],
+        frameIndex: 0,
+        mediaTime: 0,
+      };
+      // The host presses B again before the group's move reports idle.
+      const pressSecond = () =>
+        engine.pointerDown(
+          { point: { x: 200, y: 100 }, pointerId: 2, timestamp: 50 },
+          {
+            detection: second!,
+            detectionIndex: 1,
+            frame,
+            mediaTime: 0,
+            point: { x: 200, y: 100 },
+            target: DetectionPickTarget.Box,
+          },
+        );
+      const engine = createAnnotationEditingEngine({
+        onCancel: pressSecond,
+        onGroupCommit: pressSecond,
+      });
+      const renderer = await createRenderer(false, false, {
+        detectionFrames: [frame],
+        editingEngine: engine,
+        interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
+        renderers: [annotationRenderers.heatmap(), annotationRenderers.box()],
+      });
+      await renderer.refresh();
+      flushPixiTicker(0);
+      renderer.setSelectedDetection({ detectionIds: ["A", "B"] });
+      const heatmaps = () =>
+        pixiMock.spriteInstances
+          .filter(
+            (sprite) =>
+              sprite.width === 40 &&
+              !(sprite as { destroy?: ReturnType<typeof vi.fn> }).destroy?.mock
+                .calls.length,
+          )
+          .map((sprite) => (sprite as unknown as { x: number }).x);
+
+      sendInteractionPointer("pointerdown", 1, { x: 100, y: 100 }, 0, 1);
+      sendInteractionPointer("globalpointermove", 1, { x: 120, y: 100 }, 10, 1);
+      flushPixiTicker(1);
+      expect(heatmaps()).toEqual([100, 200, 280]);
+
+      if (ending === "cancel") engine.cancel();
+      else sendInteractionPointer("pointerup", 1, { x: 120, y: 100 }, 30, 0);
+      flushPixiTicker(3);
+      expect(engine.getState()).toMatchObject({
+        activeDetectionId: "B",
+        preview: null,
+      });
+      expect(heatmaps()).toEqual([80, 180, 280]);
+      renderer.destroy();
+    },
+  );
 });
 
 function sendInteractionPointer(

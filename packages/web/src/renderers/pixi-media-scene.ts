@@ -917,16 +917,11 @@ export async function createPixiMediaScene(
       renderNow();
     }
 
-    // A translation lasts while its detection moves. A callback can start the
-    // next gesture before this one reports idle, so check every state.
-    const moving = new Set<string | number>();
-    if (state.kind === AnnotationGestureStateKind.Moving) {
-      if (state.activeDetectionId !== null) moving.add(state.activeDetectionId);
-      for (const { id } of state.groupPreviews ?? [])
-        if (id !== undefined) moving.add(id);
-    }
+    // A translation lasts while its detection is drawn from a preview. A
+    // callback can start the next gesture before this one reports idle, so
+    // check every state.
     const settled = [...fastTranslatedDetectionIds].filter(
-      (id) => !moving.has(id),
+      (id) => !nextEditingIds.has(id),
     );
     if (settled.length > 0) {
       for (const id of settled) {
