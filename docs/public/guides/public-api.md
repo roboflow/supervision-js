@@ -492,16 +492,17 @@ the box as drawn, inside the media, is 25 media pixels or less. That size does
 not depend on the zoom: zoomed out, a quick small drag already draws a box big
 enough to keep.
 
-While a creation tool is set, every press off the selection's handles starts a
-new annotation. Set `interaction.moveSelectedWithCreationTool: true` to keep
-the selection editable instead: a press on the body of a selected detection
-that is neither locked nor a mask moves it, as a press on its handles grabs
-them. A press anywhere else, or while a multi-click draft is open, still
-creates. The renderer starts that move with the engine's
-`beginMove(pick, input)`, which `createAnnotationEditingEngine()` implements;
-with a custom engine that lacks it, the press creates. With a creation tool
-the renderer shows the move cursor over a body a press would move and the
-creation cursor everywhere else a press creates, over other detections too.
+While a creation tool is set, a press on the selection's handles still grabs
+them, and every other press starts a new annotation, or adds a point to an open
+multi-click draft. Set `interaction.moveSelectedWithCreationTool: true` to keep
+the selection editable: a press off the handles that picks a selected detection
+neither locked nor a mask, its label included, moves that detection instead. It
+applies only while no multi-click draft is open. The renderer starts that move
+with the engine's `beginMove(pick, input)`, which
+`createAnnotationEditingEngine()` implements; with a custom engine that lacks
+it, the press creates. With a creation tool the renderer shows the move cursor
+where a press would move a detection and the creation cursor everywhere else a
+press creates, over other detections too.
 
 Use `interaction.onPointerPress` when a host gesture needs the renderer's
 resolved target before selection or editing begins. It receives normalized

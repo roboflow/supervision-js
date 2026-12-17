@@ -565,18 +565,18 @@ function resizeRectFromCenter(
   ) => {
     const bound = (value: number) =>
       extent === undefined ? value : Math.max(0, Math.min(value, extent));
-    const from = bound(center - size / 2);
-    const to = bound(center + size / 2);
-    // Along a side, the handle is the side's point nearest the pointer.
-    if (!dragged)
+    if (!dragged) {
+      const from = bound(center - size / 2);
+      const to = bound(center + size / 2);
+      // Along a side, the handle is the side's point nearest the pointer.
       return { from, to, placed: Math.max(from, Math.min(pointer, to)) };
-    const middle = (from + to) / 2;
-    const half = Math.max(Math.abs(pointer - middle), minimumSize / 2);
-    const side = pointer === middle ? toward : pointer < middle ? -1 : 1;
+    }
+    const half = Math.max(Math.abs(pointer - center), minimumSize / 2);
+    const side = pointer === center ? toward : pointer < center ? -1 : 1;
     return {
-      from: bound(middle - half),
-      to: bound(middle + half),
-      placed: bound(middle + side * half),
+      from: bound(center - half),
+      to: bound(center + half),
+      placed: bound(center + side * half),
     };
   };
   const x = axis(

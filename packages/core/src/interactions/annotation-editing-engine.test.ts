@@ -1342,6 +1342,29 @@ describe("annotation editing engine", () => {
       detection,
     );
 
+    // A box partly outside the media keeps its own center.
+    const outside = {
+      id: "outside",
+      rect: { x: 10, y: 40, width: 40, height: 20 },
+    };
+    engine.beginHandleDrag(
+      outside,
+      engine.getHandles(outside).find((candidate) => candidate.id === "e")!,
+      {
+        point: { x: 30, y: 40 },
+        timestamp: 0,
+        shiftKey: true,
+        mediaDimensions: { width: 100, height: 80 },
+      },
+    );
+    engine.pointerMove({ point: { x: 17, y: 40 }, timestamp: 8 });
+    expect(engine.getState().activePoint).toEqual({ x: 17, y: 40 });
+    engine.pointerUp({ point: { x: 17, y: 40 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...outside, rect: { x: 10, y: 40, width: 14, height: 20 } },
+      outside,
+    );
+
     // A box in the media's corner stays inside it, below the minimum size.
     const corner = {
       id: "corner",

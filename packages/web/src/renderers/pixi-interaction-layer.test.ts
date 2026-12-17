@@ -3475,6 +3475,69 @@ describe("pixi interaction layer", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
+  describe("a Shift click on a selected box's resize handle", () => {
+    const box = { id: "box", rect: { x: 50, y: 40, width: 40, height: 20 } };
+    const setup = () => {
+      let active: DetectionFrame = { ...frame, detections: [box] };
+      const editingEngine = createAnnotationEditingEngine();
+      const layer = createPixiInteractionLayer({
+        Container: FakeContainer as never,
+        Rectangle: FakeRectangle as never,
+        canInteract: () => true,
+        detectionTimeline: createTimeline(() => active),
+        editingEngine,
+        interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
+      });
+      const display = layer.createDisplay({
+        width: 100,
+        height: 80,
+      }) as FakeContainer;
+      layer.drawFrame(frame.mediaTime);
+      layer.setSelectedDetection({ detectionId: "box" });
+      const send = (type: string, pointerId = 1, x = 70, y = 50) =>
+        display.emit(
+          type,
+          createPointerEvent(display, x, y, {
+            button: 0,
+            pointerId,
+            shiftKey: pointerId === 1,
+          }),
+        );
+      return {
+        layer,
+        send,
+        show(next: DetectionFrame) {
+          active = next;
+          layer.drawFrame(next.mediaTime);
+        },
+        selection: () =>
+          layer.getState().selectedPicks.map(({ detection }) => detection.id),
+      };
+    };
+
+    it.each([
+      ["the detection moved", [{ ...box, rect: { ...box.rect, x: 55 } }]],
+      ["the detection is gone", []],
+    ])("toggles it as the frame now has it when %s", (_, detections) => {
+      const { send, show, selection } = setup();
+      send("pointerdown");
+      show({ ...frame, detections, mediaTime: 1 });
+      send("pointerup");
+      send("pointertap");
+      expect(selection()).toEqual([]);
+    });
+
+    it("still toggles after another pointer's ignored press", () => {
+      const { send, selection } = setup();
+      send("pointerdown");
+      send("pointerdown", 2, 10, 10);
+      send("pointerup", 2, 10, 10);
+      send("pointerup");
+      send("pointertap");
+      expect(selection()).toEqual([]);
+    });
+  });
+
   describe("with a creation tool set", () => {
     const boxes: DetectionFrame = {
       ...frame,

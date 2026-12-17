@@ -499,7 +499,6 @@ export function createPixiInteractionLayer(options: {
   function handlePointerDown(event: PixiInteractionPointerEvent) {
     if (captureReleased) pointerCancel(defaultPress?.input.pointerId);
     handledPresses.delete(event.pointerId);
-    shiftClickToggle = null;
     if (suppressedTap && samePointer(suppressedTap, event))
       suppressedTap = null;
     if (
@@ -508,6 +507,7 @@ export function createPixiInteractionLayer(options: {
       isOtherEditingPointer(event)
     )
       return;
+    shiftClickToggle = null;
     const point = getPoint(event);
     const input = toPointerInput(event, point);
     pointerPoint = point;
@@ -645,14 +645,18 @@ export function createPixiInteractionLayer(options: {
       const input = toPointerInput(event, getPoint(event));
       rememberEditingPointer(input);
       editingEngine.pointerUp(input);
-      // A resize handle that never moved leaves no preview: the press was a click.
-      if (
+      // A resize handle that never moved leaves no preview: the press was a
+      // click. It toggles the detection as the frame now has it, if at all.
+      const clicked =
         toggle &&
         samePointer(toggle.input, event) &&
         before.kind === AnnotationGestureStateKind.Resizing &&
         before.preview === null
-      )
-        toggleSelectedPick(toggle.pick);
+          ? filterPick(
+              followDetectionPickAcrossFrames(toggle.pick, activeFrame),
+            )
+          : null;
+      if (clicked) toggleSelectedPick(clicked);
       notifyStateChange();
     }
     if (press) releasePress(press);
@@ -1212,10 +1216,14 @@ export function createPixiInteractionLayer(options: {
       pick.detection.mask
     )
       return false;
-    const key = createSelectionKey(pick);
-    return selectedPicks.some(
-      (candidate) => createSelectionKey(candidate) === key,
-    );
+    // Picks of one frame compare by index; a key walks the whole frame.
+    let key: string | null | undefined;
+    return selectedPicks.some((candidate) => {
+      if (candidate.frame === pick.frame)
+        return candidate.detectionIndex === pick.detectionIndex;
+      if (key === undefined) key = createSelectionKey(pick);
+      return createSelectionKey(candidate) === key;
+    });
   }
 
   function resolveIdleCursor() {

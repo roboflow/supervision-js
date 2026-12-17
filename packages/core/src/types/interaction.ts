@@ -131,12 +131,11 @@ export interface MediaInteractionOptions extends Omit<
    */
   readonly hoverSelectedKeypoints?: boolean;
   /**
-   * With an editing engine's creation tool set, a press on the body of a
-   * selected detection that is neither locked nor a mask moves it, as a press
-   * on its handles grabs them, instead of starting a new annotation. A press
-   * anywhere else, or while a multi-click draft is open, still creates. Needs
-   * an engine with `beginMove`. Defaults to false: every press off the
-   * selection's handles creates.
+   * With an editing engine's creation tool set, a press off the selection's
+   * handles that picks a selected detection neither locked nor a mask, its
+   * label included, moves that detection instead of starting a new
+   * annotation. Not while a multi-click draft is open. Needs an engine with
+   * `beginMove`. Defaults to false: such a press creates.
    */
   readonly moveSelectedWithCreationTool?: boolean;
   /**
