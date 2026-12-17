@@ -689,7 +689,7 @@ function drawSelectionHandles(
           : handle.kind === AnnotationHandleKind.Keypoint
             ? style.selectionHandle.keypointAlpha
             : handle.kind === AnnotationHandleKind.Resize && handle.span
-              ? style.selectionHandle.sideAlpha
+              ? (style.selectionHandle.sideAlpha ?? 1)
               : 1;
       if (alpha <= 0) continue;
       const radius = Math.max(handle.radius, handle.hitSize / 2);

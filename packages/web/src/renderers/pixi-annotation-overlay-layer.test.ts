@@ -1585,6 +1585,16 @@ describe("Pixi annotation overlay presentation", () => {
       expect(oriented.circle).toHaveBeenCalledTimes(1);
     });
 
+    it("treats a side alpha passed as undefined like an omitted one", () => {
+      const omitted = drawSelected([box], {});
+      const passed = drawSelected([box], { sideAlpha: undefined });
+      expect(passed.fill.mock.calls).toEqual(omitted.fill.mock.calls);
+      expect(passed.stroke.mock.calls).toEqual(omitted.stroke.mock.calls);
+      expect(passed.fill.mock.calls.every(([fill]) => fill.alpha === 1)).toBe(
+        true,
+      );
+    });
+
     it("keeps a polygon's edge insertion handles when box sides are hidden", () => {
       const triangle = {
         id: "poly-1",
