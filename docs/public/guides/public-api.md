@@ -398,7 +398,12 @@ segments to and from the pointer from `draftCursorStroke` and
 A selected polygon or polyline takes its vertex handles from
 `selectionHandle.vertexFill`, `vertexStroke` and `vertexShape`, which default
 to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle
-`fill` and `stroke`. `selectionHandle.hideWhileDragging: true` stops drawing
+`fill` and `stroke`. A selected box or oriented box takes its resize handles from
+`selectionHandle.resizeFill`, `resizeStroke` and `resizeShape`, which default
+the same way. `selectionHandle.sideAlpha` fades the handle of a box side that
+resizes along its whole length; at 0 the side shows no handle and still
+resizes from anywhere along it. `selectionHandle.centerMark`, a stroke, draws
+a small crosshair at a selected box's center. `selectionHandle.hideWhileDragging: true` stops drawing
 the handles of the annotation being moved, resized, reshaped or rotated, from
 the first pointer move that produces a preview until release. A keypoint drag keeps
 them, and so do the other selected annotations.

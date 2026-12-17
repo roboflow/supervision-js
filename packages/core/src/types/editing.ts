@@ -1,6 +1,7 @@
 import type { Detection, Point, Rect } from "#types/detections";
 import type { DetectionPickResult } from "#types/interaction";
 import type { BoxFillStyle, BoxStrokeStyle } from "#types/box-style";
+import type { OpenStrokeStyle } from "#types/paint-style";
 import type { AnnotationStyleContext, DetectionStyleValue } from "#types/style";
 
 export enum AnnotationGeometryKind {
@@ -383,6 +384,37 @@ export interface AnnotationOverlayStyle {
       AnnotationStyleContext
     >;
     readonly vertexShape?: "circle" | "square";
+    /**
+     * Fill, outline and shape of the resize handles of a selected box or
+     * oriented box, at its corners and sides. Each defaults to the handle
+     * `fill`, the handle `stroke` and `"circle"`.
+     */
+    readonly resizeFill?: DetectionStyleValue<
+      BoxFillStyle,
+      AnnotationStyleContext
+    >;
+    readonly resizeStroke?: DetectionStyleValue<
+      BoxStrokeStyle,
+      AnnotationStyleContext
+    >;
+    readonly resizeShape?: "circle" | "square";
+    /**
+     * Alpha for the handle of a box side that resizes along its whole length.
+     * At 0 nothing is drawn at the side's midpoint, and the side still resizes
+     * from anywhere along it. An oriented box's sides resize from their
+     * midpoint only and keep their handle. Defaults to 1.
+     */
+    readonly sideAlpha?: number;
+    /**
+     * A crosshair at the center of a selected box (a skeleton's box too, not an
+     * oriented box): four ticks, 10 screen pixels across with the middle half
+     * open, in this stroke. It follows a move or resize and stays while
+     * `hideWhileDragging` hides the handles. Not drawn by default.
+     */
+    readonly centerMark?: DetectionStyleValue<
+      OpenStrokeStyle,
+      AnnotationStyleContext
+    >;
     /**
      * Stops drawing the handles of the annotation being dragged, from the
      * first pointer move that produces a preview until the gesture ends:

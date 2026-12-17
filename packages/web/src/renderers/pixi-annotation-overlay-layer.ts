@@ -21,6 +21,7 @@ import {
   type DetectionStyleValue,
   type Detection,
   type KeypointStyle,
+  type OpenStrokeStyle,
   type Point,
   type PreviewOverlayData,
   type Rect,
@@ -613,6 +614,18 @@ function drawSelectionHandles(
         detection,
         styleContext,
       ) ?? stroke;
+    const resizeFill =
+      resolveStyleValue(
+        style.selectionHandle.resizeFill,
+        detection,
+        styleContext,
+      ) ?? fill;
+    const resizeStroke =
+      resolveStyleValue(
+        style.selectionHandle.resizeStroke,
+        detection,
+        styleContext,
+      ) ?? stroke;
     // Handles ride on the live preview so they follow a move or reshape.
     const state = engine?.getState();
     const preview =
@@ -634,6 +647,29 @@ function drawSelectionHandles(
       style.selectionHandle.hideWhileDragging === true &&
       handles.find(({ id }) => id === state?.activeHandleId)?.kind !==
         AnnotationHandleKind.Keypoint;
+    // A box's center mark rides on the preview too, and stays while its
+    // handles are hidden.
+    if (
+      style.selectionHandle.centerMark !== undefined &&
+      handles.length > 0 &&
+      source.rect &&
+      !source.polygon &&
+      !source.polyline &&
+      !source.mask
+    ) {
+      const centerMark = resolveStyleValue(
+        style.selectionHandle.centerMark,
+        detection,
+        styleContext,
+      );
+      if (centerMark)
+        drawCenterMark(
+          graphics,
+          source.rect,
+          centerMark,
+          context.viewportScale,
+        );
+    }
     // Stems sit behind the controls, including the edge midpoint they start at.
     for (const handle of handles) {
       if (handle.stemFrom && !hidden) {
@@ -652,7 +688,9 @@ function drawSelectionHandles(
           ? style.selectionHandle.addVertexAlpha
           : handle.kind === AnnotationHandleKind.Keypoint
             ? style.selectionHandle.keypointAlpha
-            : 1;
+            : handle.kind === AnnotationHandleKind.Resize && handle.span
+              ? style.selectionHandle.sideAlpha
+              : 1;
       if (alpha <= 0) continue;
       const radius = Math.max(handle.radius, handle.hitSize / 2);
       bounds = {
@@ -663,11 +701,20 @@ function drawSelectionHandles(
       };
       if (hidden) continue;
       const vertex = handle.kind === AnnotationHandleKind.Vertex;
-      const handleFill = vertex ? vertexFill : fill;
-      const handleStroke = vertex ? vertexStroke : stroke;
+      const resize = handle.kind === AnnotationHandleKind.Resize;
+      const handleFill = vertex ? vertexFill : resize ? resizeFill : fill;
+      const handleStroke = vertex
+        ? vertexStroke
+        : resize
+          ? resizeStroke
+          : stroke;
       drawHandleShape(
         graphics,
-        vertex ? (style.selectionHandle.vertexShape ?? "circle") : "circle",
+        (vertex
+          ? style.selectionHandle.vertexShape
+          : resize
+            ? style.selectionHandle.resizeShape
+            : undefined) ?? "circle",
         handle.point,
         handle.radius,
       );
@@ -681,6 +728,39 @@ function drawSelectionHandles(
     }
   }
   return bounds;
+}
+
+const CENTER_MARK_SIZE = 10;
+
+/** Four ticks around a box's center, 10 screen px across, the middle half open. */
+function drawCenterMark(
+  graphics: PixiGraphics,
+  rect: Rect,
+  stroke: OpenStrokeStyle,
+  viewportScale: number,
+) {
+  const outer = resolveScreenLength(CENTER_MARK_SIZE / 2, viewportScale);
+  const inner = outer / 2;
+  const { x, y } = rect;
+  for (const [from, to] of [
+    [
+      { x: x - outer, y },
+      { x: x - inner, y },
+    ],
+    [
+      { x: x + inner, y },
+      { x: x + outer, y },
+    ],
+    [
+      { x, y: y - outer },
+      { x, y: y - inner },
+    ],
+    [
+      { x, y: y + inner },
+      { x, y: y + outer },
+    ],
+  ] as const)
+    drawPixiPath(graphics, [from, to], false, stroke, viewportScale);
 }
 
 function drawMarquee(
@@ -929,6 +1009,17 @@ interface ResolvedAnnotationOverlayStyle {
       AnnotationOverlayStyle["selectionHandle"]
     >["vertexStroke"];
     readonly vertexShape?: "circle" | "square";
+    readonly resizeFill?: NonNullable<
+      AnnotationOverlayStyle["selectionHandle"]
+    >["resizeFill"];
+    readonly resizeStroke?: NonNullable<
+      AnnotationOverlayStyle["selectionHandle"]
+    >["resizeStroke"];
+    readonly resizeShape?: "circle" | "square";
+    readonly sideAlpha: number;
+    readonly centerMark?: NonNullable<
+      AnnotationOverlayStyle["selectionHandle"]
+    >["centerMark"];
     readonly hideWhileDragging?: boolean;
     readonly addVertexAlpha: number;
     readonly keypointAlpha: number;
@@ -964,6 +1055,7 @@ const DEFAULT_ANNOTATION_OVERLAY_STYLE: ResolvedAnnotationOverlayStyle = {
     stroke: { alpha: 1, color: 0x2563eb, width: 2 },
     addVertexAlpha: 0.55,
     keypointAlpha: 1,
+    sideAlpha: 1,
   },
   marquee: { fill: { alpha: 0.2, color: 0x3b82f6 } },
   guide: {

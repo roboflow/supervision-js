@@ -3,11 +3,14 @@ import { Graphics, Polygon } from "pixi.js";
 
 import {
   AnnotationGestureStateKind,
+  AnnotationHandleKind,
   applyAnnotationHandleDrag,
+  createAnnotationEditingEngine,
   getAnnotationHandles,
   KeypointMarkerShape,
   MarkerShape,
   MarkerSizeSpace,
+  pickAnnotationHandle,
   ShapeInstructionKind,
   type Detection,
   type ShapeStyle,
@@ -1496,6 +1499,251 @@ describe("Pixi annotation overlay presentation", () => {
       // The eight box handles go; the point markers stay.
       expect(corner.shown - corner.hidden).toBe(8);
       expect(point.shown).toBe(corner.shown);
+    });
+  });
+
+  describe("box handle look", () => {
+    const WHITE = { alpha: 1, color: 0xffffff };
+    const FRAME = { alpha: 1, color: 0x111827, width: 1.5 };
+    const box = { id: "box-1", rect: { height: 40, width: 80, x: 60, y: 50 } };
+
+    function drawSelected(
+      detections: readonly Detection[],
+      selectionHandle: Record<string, unknown>,
+      options: { engine?: unknown; viewportScale?: number } = {},
+    ) {
+      const graphics = createGraphicsMock();
+      const layer = createPixiAnnotationOverlayLayer(options.engine as never, {
+        selectionHandle,
+      });
+      layer.attachGraphics(graphics as never);
+      layer.draw({
+        frame: { detections, mediaTime: 0 },
+        marquee: null,
+        mediaHeight: 200,
+        mediaWidth: 200,
+        now: 0,
+        pointer: null,
+        selectedDetectionIds: detections.flatMap(({ id }) =>
+          id === undefined ? [] : [id],
+        ),
+        viewportScale: options.viewportScale ?? 1,
+      });
+      return graphics;
+    }
+
+    const legacyCorners = {
+      resizeFill: WHITE,
+      resizeShape: "square",
+      resizeStroke: FRAME,
+      sideAlpha: 0,
+    };
+
+    it("draws framed square corners and no side handles, while the sides still resize", () => {
+      const graphics = drawSelected([box], legacyCorners);
+
+      expect(graphics.circle).not.toHaveBeenCalled();
+      expect(graphics.rect.mock.calls).toEqual([
+        [14, 24, 12, 12],
+        [94, 24, 12, 12],
+        [94, 64, 12, 12],
+        [14, 64, 12, 12],
+      ]);
+      expect(graphics.fill.mock.calls).toEqual(
+        Array.from({ length: 4 }, () => [WHITE]),
+      );
+      expect(graphics.stroke).toHaveBeenCalledWith(
+        expect.objectContaining({ color: 0x111827, width: 1.5 }),
+      );
+      // Picking reads the handle definitions, not the paint: a press a quarter
+      // of the way along the top side still takes that side.
+      expect(
+        pickAnnotationHandle(getAnnotationHandles(box), { x: 40, y: 31 })?.id,
+      ).toBe("n");
+    });
+
+    it("paints box sides at a partial alpha and keeps an oriented box's side handles", () => {
+      const faint = drawSelected([box], { ...legacyCorners, sideAlpha: 0.5 });
+      expect(faint.rect).toHaveBeenCalledTimes(8);
+      expect(faint.fill).toHaveBeenNthCalledWith(2, { ...WHITE, alpha: 0.5 });
+
+      const obb = {
+        id: "obb-1",
+        orientedBox: {
+          points: [
+            { x: 20, y: 20 },
+            { x: 60, y: 20 },
+            { x: 60, y: 60 },
+            { x: 20, y: 60 },
+          ] as const,
+        },
+      };
+      const oriented = drawSelected([obb], legacyCorners);
+      // Four corners and four side midpoints, no strip on these sides; the
+      // rotation handle stays a disc.
+      expect(oriented.rect).toHaveBeenCalledTimes(8);
+      expect(oriented.circle).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a polygon's edge insertion handles when box sides are hidden", () => {
+      const triangle = {
+        id: "poly-1",
+        polygon: {
+          points: [
+            { x: 120, y: 120 },
+            { x: 160, y: 120 },
+            { x: 140, y: 160 },
+          ],
+        },
+      };
+      const engine = createAnnotationEditingEngine({ vertexInsertion: "edge" });
+      expect(
+        engine
+          .getHandles(triangle)
+          .filter(({ kind }) => kind === AnnotationHandleKind.AddVertex)
+          .every(({ span }) => span !== undefined),
+      ).toBe(true);
+      const graphics = drawSelected(
+        [box, triangle],
+        { ...legacyCorners, fill: { alpha: 1, color: 0x22c55e } },
+        { engine },
+      );
+
+      // Box: four corner squares. Triangle: three vertex discs and three
+      // midpoint discs at the add-vertex alpha.
+      expect(graphics.rect).toHaveBeenCalledTimes(4);
+      expect(graphics.circle).toHaveBeenCalledTimes(6);
+      expect(graphics.fill.mock.calls.slice(4)).toEqual([
+        [{ alpha: 1, color: 0x22c55e }],
+        [{ alpha: 1, color: 0x22c55e }],
+        [{ alpha: 1, color: 0x22c55e }],
+        [{ alpha: 0.55, color: 0x22c55e }],
+        [{ alpha: 0.55, color: 0x22c55e }],
+        [{ alpha: 0.55, color: 0x22c55e }],
+      ]);
+    });
+
+    describe("center mark", () => {
+      const mark = (detection: Detection) => ({
+        alpha: 1,
+        color: detection.className === "cat" ? 0xff0000 : 0x0000ff,
+        width: 1,
+      });
+      const lines = (graphics: ReturnType<typeof createGraphicsMock>) =>
+        graphics.moveTo.mock.calls.map(([x, y], index) => [
+          x,
+          y,
+          ...graphics.lineTo.mock.calls[index]!,
+        ]);
+
+      it("draws four ticks at the box center, 10 screen px across, at any zoom", () => {
+        expect(lines(drawSelected([box], { centerMark: mark }))).toEqual([
+          [55, 50, 57.5, 50],
+          [62.5, 50, 65, 50],
+          [60, 45, 60, 47.5],
+          [60, 52.5, 60, 55],
+        ]);
+        expect(
+          lines(
+            drawSelected([box], { centerMark: mark }, { viewportScale: 2 }),
+          ),
+        ).toEqual([
+          [57.5, 50, 58.75, 50],
+          [61.25, 50, 62.5, 50],
+          [60, 47.5, 60, 48.75],
+          [60, 51.25, 60, 52.5],
+        ]);
+      });
+
+      it("colors each box's mark from its own annotation, a skeleton's box too", () => {
+        const skeleton = {
+          className: "cat",
+          id: "pose-1",
+          keypoints: { edges: [], points: [{ x: 150, y: 150 }] },
+          rect: { height: 40, width: 40, x: 150, y: 150 },
+        };
+        const graphics = drawSelected([box, skeleton], {
+          centerMark: mark,
+          keypointAlpha: 0,
+        });
+        const strokes = graphics.stroke.mock.calls
+          .map(([stroke]) => stroke.color)
+          .filter((color) => color === 0xff0000 || color === 0x0000ff);
+        expect(strokes).toEqual([
+          ...Array.from({ length: 4 }, () => 0x0000ff),
+          ...Array.from({ length: 4 }, () => 0xff0000),
+        ]);
+        expect(lines(graphics).slice(4)[0]).toEqual([145, 150, 147.5, 150]);
+      });
+
+      it("follows a moved box and stays while its handles are hidden", () => {
+        const engine = {
+          getState: () => ({
+            activeDetectionId: "box-1",
+            activeHandleId: null,
+            kind: AnnotationGestureStateKind.Moving,
+            pointerId: 1,
+            preview: { ...box, rect: { ...box.rect, x: 100 } },
+          }),
+          hasCreationTool: () => false,
+        };
+        const graphics = drawSelected(
+          [box],
+          { centerMark: mark, hideWhileDragging: true },
+          { engine },
+        );
+        expect(graphics.circle).not.toHaveBeenCalled();
+        // The preview outline comes first; the mark's ticks are the last four paths.
+        const ticks = graphics.moveTo.mock.calls
+          .slice(-4)
+          .map(([x, y], index) => [
+            x,
+            y,
+            ...graphics.lineTo.mock.calls.slice(-4)[index]!,
+          ]);
+        expect(ticks).toEqual([
+          [95, 50, 97.5, 50],
+          [102.5, 50, 105, 50],
+          [100, 45, 100, 47.5],
+          [100, 52.5, 100, 55],
+        ]);
+      });
+
+      it("draws no mark without the option, on polygons, oriented boxes or locked boxes", () => {
+        const polygon = {
+          id: "poly-1",
+          polygon: {
+            points: [
+              { x: 10, y: 10 },
+              { x: 30, y: 10 },
+              { x: 20, y: 30 },
+            ],
+          },
+          rect: { height: 20, width: 20, x: 20, y: 20 },
+        };
+        const obb = {
+          id: "obb-1",
+          orientedBox: {
+            points: [
+              { x: 20, y: 20 },
+              { x: 60, y: 20 },
+              { x: 60, y: 60 },
+              { x: 20, y: 60 },
+            ] as const,
+          },
+        };
+        expect(drawSelected([box], {}).moveTo).not.toHaveBeenCalled();
+        expect(
+          drawSelected([{ ...box, locked: true }], { centerMark: mark }).moveTo,
+        ).not.toHaveBeenCalled();
+        expect(
+          drawSelected([polygon], { centerMark: mark }).moveTo,
+        ).not.toHaveBeenCalled();
+        // The rotation stem is the oriented box's only path.
+        expect(
+          drawSelected([obb], { centerMark: mark }).moveTo,
+        ).toHaveBeenCalledTimes(1);
+      });
     });
   });
 });
