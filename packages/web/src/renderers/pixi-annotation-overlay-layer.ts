@@ -615,21 +615,28 @@ function drawSelectionHandles(
       ) ?? stroke;
     // Handles ride on the live preview so they follow a move or reshape.
     const state = engine?.getState();
-    const source =
+    const preview =
       state &&
       (state.kind === AnnotationGestureStateKind.Moving ||
         state.kind === AnnotationGestureStateKind.Resizing ||
         state.kind === AnnotationGestureStateKind.Rotating) &&
-      state.preview &&
       state.activeDetectionId === detection.id
         ? state.preview
-        : detection;
+        : null;
+    const source = preview ?? detection;
     const handles =
       engine?.getHandles?.(source, context.viewportScale) ??
       getAnnotationHandles(source, context.viewportScale);
+    // Hidden handles still count toward the bounds, so the surface keeps its
+    // size through the drag.
+    const hidden =
+      preview !== null &&
+      style.selectionHandle.hideWhileDragging === true &&
+      handles.find(({ id }) => id === state?.activeHandleId)?.kind !==
+        AnnotationHandleKind.Keypoint;
     // Stems sit behind the controls, including the edge midpoint they start at.
     for (const handle of handles) {
-      if (handle.stemFrom) {
+      if (handle.stemFrom && !hidden) {
         drawPixiPath(
           graphics,
           [handle.stemFrom, handle.point],
@@ -654,6 +661,7 @@ function drawSelectionHandles(
         right: Math.max(bounds?.right ?? -Infinity, handle.point.x + radius),
         bottom: Math.max(bounds?.bottom ?? -Infinity, handle.point.y + radius),
       };
+      if (hidden) continue;
       const vertex = handle.kind === AnnotationHandleKind.Vertex;
       const handleFill = vertex ? vertexFill : fill;
       const handleStroke = vertex ? vertexStroke : stroke;
@@ -921,6 +929,7 @@ interface ResolvedAnnotationOverlayStyle {
       AnnotationOverlayStyle["selectionHandle"]
     >["vertexStroke"];
     readonly vertexShape?: "circle" | "square";
+    readonly hideWhileDragging?: boolean;
     readonly addVertexAlpha: number;
     readonly keypointAlpha: number;
   };

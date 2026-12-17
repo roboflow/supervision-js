@@ -1277,4 +1277,225 @@ describe("Pixi annotation overlay presentation", () => {
       expect(idle.getViewportGuideBounds()).toEqual(viewportBounds);
     });
   });
+
+  describe("selectionHandle.hideWhileDragging", () => {
+    const triangle = {
+      id: "poly-1",
+      polygon: {
+        points: [
+          { x: 20, y: 20 },
+          { x: 60, y: 20 },
+          { x: 40, y: 60 },
+        ],
+      },
+    };
+    const box = { id: "box-2", rect: { height: 20, width: 20, x: 80, y: 80 } };
+    let state: Record<string, unknown> = {};
+    const engine = {
+      getState: () => ({ pointerId: 1, ...state }),
+      hasCreationTool: () => false,
+    };
+
+    function overlay(hideWhileDragging: boolean, keypointAlpha = 1) {
+      const graphics = createGraphicsMock();
+      const layer = createPixiAnnotationOverlayLayer(engine as never, {
+        selectionHandle: { hideWhileDragging, keypointAlpha },
+      });
+      layer.attachGraphics(graphics as never);
+      const draw = (detections: readonly Detection[]) => {
+        for (const mock of Object.values(graphics)) mock.mockClear();
+        return layer.draw({
+          frame: { detections, mediaTime: 0 },
+          marquee: null,
+          mediaHeight: 200,
+          mediaWidth: 200,
+          now: 0,
+          pointer: null,
+          selectedDetectionIds: detections.flatMap(({ id }) =>
+            id === undefined ? [] : [id],
+          ),
+          viewportScale: 1,
+        });
+      };
+      return { draw, graphics };
+    }
+
+    const idle = {
+      activeDetectionId: null,
+      activeHandleId: null,
+      kind: AnnotationGestureStateKind.Idle,
+      preview: null,
+    };
+
+    it("hides an inserted vertex's handles until release, and keeps the bounds", () => {
+      const hidden = overlay(true);
+      const shown = overlay(false);
+      state = idle;
+      hidden.draw([triangle]);
+      // Three vertices and three edge midpoints.
+      expect(hidden.graphics.circle).toHaveBeenCalledTimes(6);
+
+      // A press on the top edge's midpoint, dragged up out of the triangle.
+      state = {
+        activeDetectionId: "poly-1",
+        activeHandleId: "add-0",
+        kind: AnnotationGestureStateKind.Resizing,
+        preview: {
+          ...triangle,
+          polygon: {
+            points: [
+              { x: 20, y: 20 },
+              { x: 40, y: 0 },
+              { x: 60, y: 20 },
+              { x: 40, y: 60 },
+            ],
+          },
+        },
+      };
+      const bounds = hidden.draw([triangle]);
+      expect(shown.draw([triangle])).toEqual(bounds);
+      expect(bounds?.top).toBeLessThan(0);
+      expect(shown.graphics.circle).toHaveBeenCalledTimes(8);
+      expect(hidden.graphics.circle).not.toHaveBeenCalled();
+      // The four-point preview outline is still drawn.
+      expect(hidden.graphics.moveTo).toHaveBeenCalledWith(20, 20);
+      expect(hidden.graphics.lineTo.mock.calls).toEqual([
+        [40, 0],
+        [60, 20],
+        [40, 60],
+      ]);
+
+      state = idle;
+      hidden.draw([triangle]);
+      expect(hidden.graphics.circle).toHaveBeenCalledTimes(6);
+    });
+
+    it("hides only the dragged annotation's handles, once its preview moves", () => {
+      const hidden = overlay(true);
+      const side = {
+        activeDetectionId: "box-2",
+        activeHandleId: "e",
+        kind: AnnotationGestureStateKind.Resizing,
+      };
+      // Pressed, not moved yet: every handle stays.
+      state = { ...side, preview: null };
+      hidden.draw([triangle, box]);
+      expect(hidden.graphics.circle).toHaveBeenCalledTimes(14);
+
+      state = {
+        ...side,
+        preview: { ...box, rect: { ...box.rect, width: 30, x: 85 } },
+      };
+      hidden.draw([triangle, box]);
+      expect(hidden.graphics.circle).toHaveBeenCalledTimes(6);
+      for (const [x, y] of hidden.graphics.circle.mock.calls)
+        expect(x <= 60 && y <= 60).toBe(true);
+
+      state = {
+        activeDetectionId: "poly-1",
+        activeHandleId: null,
+        kind: AnnotationGestureStateKind.Moving,
+        preview: {
+          ...triangle,
+          polygon: {
+            points: triangle.polygon.points.map(({ x, y }) => ({
+              x: x + 5,
+              y,
+            })),
+          },
+        },
+      };
+      hidden.draw([triangle, box]);
+      expect(hidden.graphics.circle).toHaveBeenCalledTimes(8);
+      for (const [x, y] of hidden.graphics.circle.mock.calls)
+        expect(x >= 70 && y >= 70).toBe(true);
+    });
+
+    it("hides the rotation handle and its stem while rotating", () => {
+      const obb = {
+        id: "obb-1",
+        orientedBox: {
+          points: [
+            { x: 20, y: 20 },
+            { x: 60, y: 20 },
+            { x: 60, y: 60 },
+            { x: 20, y: 60 },
+          ] as const,
+        },
+      };
+      state = {
+        activeDetectionId: "obb-1",
+        activeHandleId: "obb-rotate",
+        kind: AnnotationGestureStateKind.Rotating,
+        preview: {
+          ...obb,
+          orientedBox: {
+            points: [
+              { x: 40, y: 20 },
+              { x: 60, y: 40 },
+              { x: 40, y: 60 },
+              { x: 20, y: 40 },
+            ] as const,
+          },
+        },
+      };
+      const hidden = overlay(true);
+      const shown = overlay(false);
+      hidden.draw([obb]);
+      shown.draw([obb]);
+      expect(shown.graphics.circle).toHaveBeenCalled();
+      expect(hidden.graphics.circle).not.toHaveBeenCalled();
+      // The preview outline is the only path left: the stem is gone too.
+      expect(shown.graphics.moveTo).toHaveBeenCalledTimes(2);
+      expect(hidden.graphics.moveTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a skeleton's box handles while one of its points is dragged", () => {
+      const skeleton = {
+        id: "pose-1",
+        keypoints: {
+          edges: [],
+          points: [
+            { x: 10, y: 10 },
+            { x: 30, y: 30 },
+          ],
+        },
+        rect: { height: 40, width: 40, x: 20, y: 20 },
+      };
+      const drag = (activeHandleId: string, preview: Detection) => {
+        state = {
+          activeDetectionId: "pose-1",
+          activeHandleId,
+          kind: AnnotationGestureStateKind.Resizing,
+          preview,
+        };
+        const hidden = overlay(true, 0);
+        const shown = overlay(false, 0);
+        hidden.draw([skeleton]);
+        shown.draw([skeleton]);
+        return {
+          hidden: hidden.graphics.circle.mock.calls.length,
+          shown: shown.graphics.circle.mock.calls.length,
+        };
+      };
+      const point = drag("kp-1", {
+        ...skeleton,
+        keypoints: {
+          ...skeleton.keypoints,
+          points: [
+            { x: 10, y: 10 },
+            { x: 35, y: 32 },
+          ],
+        },
+      });
+      expect(point.hidden).toBe(point.shown);
+      const corner = drag("se", {
+        ...skeleton,
+        rect: { height: 50, width: 50, x: 25, y: 25 },
+      });
+      // The eight box handles go; the point markers stay.
+      expect(corner.shown - corner.hidden).toBe(8);
+      expect(point.shown).toBe(corner.shown);
+    });
+  });
 });

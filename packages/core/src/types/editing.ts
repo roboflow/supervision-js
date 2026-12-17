@@ -384,6 +384,16 @@ export interface AnnotationOverlayStyle {
     >;
     readonly vertexShape?: "circle" | "square";
     /**
+     * Stops drawing the handles of the annotation being dragged, from the
+     * first pointer move that changes its preview until the gesture ends:
+     * moving the whole annotation, a box corner or side, a polygon or polyline
+     * vertex (an inserted one too), or the rotation handle. A keypoint drag
+     * keeps them, and other selected annotations keep theirs. Hidden handles
+     * still count toward the overlay bounds, so the drawing surface keeps its
+     * size. Defaults to `false`.
+     */
+    readonly hideWhileDragging?: boolean;
+    /**
      * Alpha for keypoint handles. Keypoint markers are already drawn by the
      * keypoint style, so consumers that treat the marker itself as the handle
      * set 0 to keep hit testing without a second disc over every point.
