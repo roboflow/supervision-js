@@ -3477,8 +3477,8 @@ describe("pixi interaction layer", () => {
 
   describe("a Shift click on a selected box's resize handle", () => {
     const box = { id: "box", rect: { x: 50, y: 40, width: 40, height: 20 } };
-    const setup = () => {
-      let active: DetectionFrame = { ...frame, detections: [box] };
+    const setup = (detections: Detection[] = [box]) => {
+      let active: DetectionFrame | undefined = { ...frame, detections };
       const editingEngine = createAnnotationEditingEngine();
       const layer = createPixiInteractionLayer({
         Container: FakeContainer as never,
@@ -3506,9 +3506,12 @@ describe("pixi interaction layer", () => {
       return {
         layer,
         send,
-        show(next: DetectionFrame) {
+        show(
+          next: DetectionFrame | undefined,
+          mediaTime = next?.mediaTime ?? 0,
+        ) {
           active = next;
-          layer.drawFrame(next.mediaTime);
+          layer.drawFrame(mediaTime);
         },
         selection: () =>
           layer.getState().selectedPicks.map(({ detection }) => detection.id),
@@ -3525,6 +3528,38 @@ describe("pixi interaction layer", () => {
       send("pointerup");
       send("pointertap");
       expect(selection()).toEqual([]);
+    });
+
+    it("deselects it across a gap in the frames, and never adds it back", () => {
+      const moved = { ...box, rect: { ...box.rect, x: 55 } };
+      const first = setup();
+      first.send("pointerdown");
+      // The next frame has not arrived when the press ends.
+      first.show(undefined, 1);
+      first.send("pointerup");
+      first.send("pointertap");
+      first.show({ ...frame, detections: [moved], mediaTime: 1 });
+      expect(first.selection()).toEqual([]);
+
+      const second = setup();
+      second.send("pointerdown");
+      second.show({ ...frame, detections: [], mediaTime: 1 });
+      second.show({ ...frame, detections: [moved], mediaTime: 2 });
+      second.send("pointerup");
+      second.send("pointertap");
+      expect(second.selection()).toEqual([]);
+    });
+
+    it("adds an unselected detection lying under the handle", () => {
+      const under = {
+        id: "under",
+        rect: { x: 70, y: 50, width: 10, height: 10 },
+      };
+      const { send, selection } = setup([box, under]);
+      send("pointerdown");
+      send("pointerup");
+      send("pointertap");
+      expect(selection()).toEqual(["box", "under"]);
     });
 
     it("still toggles after another pointer's ignored press", () => {

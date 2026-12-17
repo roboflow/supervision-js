@@ -177,10 +177,14 @@ export function createPixiInteractionLayer(options: {
   } | null = null;
   const handledPresses = new Map<number | undefined, AnnotationPointerInput>();
   let suppressedTap: AnnotationPointerInput | null = null;
-  /** A Shift press on a selected box's resize handle toggles this pick if it ends as a click. */
+  /**
+   * A Shift press on a selected box's resize handle toggles this pick if it
+   * ends as a click: it deselects it if `selected`, else adds it.
+   */
   let shiftClickToggle: {
     readonly input: AnnotationPointerInput;
     readonly pick: DetectionPickResult;
+    readonly selected: boolean;
   } | null = null;
   let defaultPress: {
     kind: "editing" | "marquee";
@@ -580,7 +584,10 @@ export function createPixiInteractionLayer(options: {
         suppressedTap = input;
         return;
       }
-      shiftClickToggle = togglesSelection && pick ? { input, pick } : null;
+      shiftClickToggle =
+        togglesSelection && pick
+          ? { input, pick, selected: isSelectedPick(pick) }
+          : null;
 
       // Keep selection owned by this layer. The editing engine deliberately
       // treats a click as a cancelled move, so it cannot establish selection
@@ -646,17 +653,27 @@ export function createPixiInteractionLayer(options: {
       rememberEditingPointer(input);
       editingEngine.pointerUp(input);
       // A resize handle that never moved leaves no preview: the press was a
-      // click. It toggles the detection as the frame now has it, if at all.
-      const clicked =
+      // click. Frames may have changed since the press, so it removes what the
+      // selection holds of that detection now, or adds it as the frame has it.
+      if (
         toggle &&
         samePointer(toggle.input, event) &&
         before.kind === AnnotationGestureStateKind.Resizing &&
         before.preview === null
-          ? filterPick(
-              followDetectionPickAcrossFrames(toggle.pick, activeFrame),
-            )
-          : null;
-      if (clicked) toggleSelectedPick(clicked);
+      ) {
+        if (toggle.selected) {
+          const kept = selectedPicks.filter(
+            (candidate) =>
+              !haveSameDetectionPickIdentities([candidate], [toggle.pick]),
+          );
+          if (kept.length !== selectedPicks.length) setSelectedPicks(kept);
+        } else {
+          const current = filterPick(
+            followDetectionPickAcrossFrames(toggle.pick, activeFrame),
+          );
+          if (current) toggleSelectedPick(current);
+        }
+      }
       notifyStateChange();
     }
     if (press) releasePress(press);
@@ -1216,6 +1233,10 @@ export function createPixiInteractionLayer(options: {
       pick.detection.mask
     )
       return false;
+    return isSelectedPick(pick);
+  }
+
+  function isSelectedPick(pick: DetectionPickResult) {
     // Picks of one frame compare by index; a key walks the whole frame.
     let key: string | null | undefined;
     return selectedPicks.some((candidate) => {

@@ -565,19 +565,24 @@ function resizeRectFromCenter(
   ) => {
     const bound = (value: number) =>
       extent === undefined ? value : Math.max(0, Math.min(value, extent));
-    if (!dragged) {
-      const from = bound(center - size / 2);
-      const to = bound(center + size / 2);
-      // Along a side, the handle is the side's point nearest the pointer.
-      return { from, to, placed: Math.max(from, Math.min(pointer, to)) };
-    }
+    const from = bound(center - size / 2);
+    const to = bound(center + size / 2);
+    // Along a side, the handle is the side's point nearest the pointer.
+    const unchanged = {
+      from,
+      to,
+      placed: Math.max(from, Math.min(pointer, to)),
+    };
+    if (!dragged) return unchanged;
     const half = Math.max(Math.abs(pointer - center), minimumSize / 2);
     const side = pointer === center ? toward : pointer < center ? -1 : 1;
-    return {
+    const resized = {
       from: bound(center - half),
       to: bound(center + half),
       placed: bound(center + side * half),
     };
+    // A center outside the media can cut the whole axis away: keep it as it was.
+    return resized.to > resized.from ? resized : unchanged;
   };
   const x = axis(
     handle.includes("w") || handle.includes("e"),

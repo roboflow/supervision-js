@@ -1365,6 +1365,28 @@ describe("annotation editing engine", () => {
       outside,
     );
 
+    // A center outside the media that would cut the axis away keeps it.
+    const offside = {
+      id: "offside",
+      rect: { x: -5, y: 40, width: 40, height: 20 },
+    };
+    engine.beginHandleDrag(
+      offside,
+      engine.getHandles(offside).find((candidate) => candidate.id === "e")!,
+      {
+        point: { x: 15, y: 40 },
+        timestamp: 0,
+        shiftKey: true,
+        mediaDimensions: { width: 100, height: 80 },
+      },
+    );
+    engine.pointerMove({ point: { x: 0, y: 40 }, timestamp: 8 });
+    engine.pointerUp({ point: { x: 0, y: 40 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...offside, rect: { x: 7.5, y: 40, width: 15, height: 20 } },
+      offside,
+    );
+
     // A box in the media's corner stays inside it, below the minimum size.
     const corner = {
       id: "corner",
