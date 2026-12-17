@@ -1383,9 +1383,9 @@ describe("Pixi annotation overlay presentation", () => {
         kind: AnnotationGestureStateKind.Moving,
         preview: null,
       };
-      hidden.draw([triangle, box]);
+      const pressedBounds = hidden.draw([triangle, box]);
       expect(hidden.graphics.circle).toHaveBeenCalledTimes(6);
-      shown.draw([triangle, box]);
+      expect(shown.draw([triangle, box])).toEqual(pressedBounds);
       expect(shown.graphics.circle).toHaveBeenCalledTimes(14);
 
       // A rotation press, not moved yet, keeps the handle and its stem.
