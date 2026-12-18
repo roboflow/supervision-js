@@ -494,15 +494,8 @@ enough to keep.
 
 While a creation tool is set, a press on the selection's handles still grabs
 them, and every other press starts a new annotation, or adds a point to an open
-multi-click draft. Set `interaction.moveSelectedWithCreationTool: true` to keep
-the selection editable: a press off the handles that picks a selected detection
-neither locked nor a mask, its label included, moves that detection instead. It
-applies only while no multi-click draft is open. The renderer starts that move
-with the engine's `beginMove(pick, input)`, which
-`createAnnotationEditingEngine()` implements; with a custom engine that lacks
-it, the press creates. With a creation tool the renderer shows the move cursor
-where a press would move a detection and the creation cursor everywhere else a
-press creates, over other detections too.
+multi-click draft. The renderer then shows the creation cursor everywhere off
+the selection's handles, over detections too.
 
 Use `interaction.onPointerPress` when a host gesture needs the renderer's
 resolved target before selection or editing begins. It receives normalized

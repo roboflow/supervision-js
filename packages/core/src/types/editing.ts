@@ -222,12 +222,6 @@ export interface AnnotationEditingEngine {
     handle: AnnotationHandleDefinition,
     input: AnnotationPointerInput,
   ): void;
-  /**
-   * Starts moving the picked detection as `pointerDown` does without a
-   * creation tool, also while one is set. Locked and mask detections do not
-   * move. The renderer calls it for a press on a selected detection's body.
-   */
-  beginMove?(pick: DetectionPickResult, input: AnnotationPointerInput): void;
   deleteVertex(detection: Detection, vertexIndex: number): Detection | null;
   /** Discards the gesture and all uncommitted draft vertices. */
   cancel(): void;

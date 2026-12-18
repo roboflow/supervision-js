@@ -601,8 +601,6 @@ export function createPixiInteractionLayer(options: {
       rememberEditingPointer(input);
       if (handle && selected) {
         engine.beginHandleDrag(selected, handle, input);
-      } else if (pick && !handle && movesWithCreationTool(pick)) {
-        engine.beginMove!(pick, input);
       } else {
         engine.pointerDown(input, pick);
       }
@@ -1205,35 +1203,14 @@ export function createPixiInteractionLayer(options: {
 
   /**
    * Editable geometry drags, so it advertises `move`; a keypoint is a point
-   * target. With a creation tool, a press creates everywhere it does not move
-   * a selected detection, so it advertises creation there.
+   * target. With a creation tool, a press off the handles creates, so it
+   * advertises creation.
    */
   function hoverCursor(pick: DetectionPickResult) {
-    if (options.editingEngine?.hasCreationTool())
-      return movesWithCreationTool(pick) ? "move" : resolveIdleCursor();
+    if (options.editingEngine?.hasCreationTool()) return resolveIdleCursor();
     if (!options.editingEngine || pick.detection.locked || pick.detection.mask)
       return "pointer";
     return pick.target === DetectionPickTarget.Keypoint ? "pointer" : "move";
-  }
-
-  /**
-   * With `moveSelectedWithCreationTool` and a creation tool set, a selected
-   * detection stays editable: a press on its body moves it instead of starting
-   * a new annotation, as handles take their press ahead of the tool. A
-   * multi-click draft keeps every press.
-   */
-  function movesWithCreationTool(pick: DetectionPickResult) {
-    const engine = options.editingEngine;
-    if (
-      !options.interaction.moveSelectedWithCreationTool ||
-      !engine?.beginMove ||
-      !engine.hasCreationTool() ||
-      engine.getState().kind !== AnnotationGestureStateKind.Idle ||
-      pick.detection.locked ||
-      pick.detection.mask
-    )
-      return false;
-    return isSelectedPick(pick);
   }
 
   function isSelectedPick(pick: DetectionPickResult) {

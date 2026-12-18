@@ -122,7 +122,7 @@ export function createAnnotationEditingEngine(
       if (tool) {
         beginCreation(input);
       } else if (pick && !pick.detection.locked && !pick.detection.mask) {
-        startMove(pick, input);
+        beginMove(pick, input);
       }
     },
     pointerMove(input) {
@@ -335,12 +335,6 @@ export function createAnnotationEditingEngine(
         input.pointerId,
       );
     },
-    beginMove(pick, input) {
-      if (isOtherPointer(input)) return;
-      if (input.button !== undefined && input.button !== 0) return;
-      if (pick.detection.locked || pick.detection.mask) return;
-      startMove(pick, input);
-    },
     deleteVertex(detection, vertexIndex) {
       const next = deleteAnnotationVertex(detection, vertexIndex);
       if (next) commit(next, detection);
@@ -456,7 +450,7 @@ export function createAnnotationEditingEngine(
     );
   }
 
-  function startMove(pick: DetectionPickResult, input: AnnotationPointerInput) {
+  function beginMove(pick: DetectionPickResult, input: AnnotationPointerInput) {
     gesture = {
       current: input,
       detection: pick.detection,

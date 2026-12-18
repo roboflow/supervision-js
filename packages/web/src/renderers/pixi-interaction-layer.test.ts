@@ -3591,11 +3591,7 @@ describe("pixi interaction layer", () => {
         },
       ],
     };
-    const setup = (
-      geometry = AnnotationGeometryKind.Box,
-      wrap = (engine: AnnotationEditingEngine) => engine,
-      moveSelectedWithCreationTool = true,
-    ) => {
+    const setup = () => {
       const onCommit = vi.fn();
       const editingEngine = createAnnotationEditingEngine({ onCommit });
       const layer = createPixiInteractionLayer({
@@ -3603,12 +3599,8 @@ describe("pixi interaction layer", () => {
         Rectangle: FakeRectangle as never,
         canInteract: () => true,
         detectionTimeline: createTimeline(boxes),
-        editingEngine: wrap(editingEngine),
-        interaction: {
-          mode: MediaInteractionMode.Always,
-          multiSelect: true,
-          moveSelectedWithCreationTool,
-        },
+        editingEngine,
+        interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
         pickMaskDetectionAtPoint: (point) =>
           point.x === 150 && point.y === 120
             ? {
@@ -3627,11 +3619,8 @@ describe("pixi interaction layer", () => {
       }) as FakeContainer;
       layer.drawFrame(frame.mediaTime);
       editingEngine.setCreationTool({
-        geometry,
-        createDetection: (value) =>
-          geometry === AnnotationGeometryKind.Box
-            ? { id: "created", rect: value as Rect }
-            : { id: "created", polygon: { points: value as Point[] } },
+        geometry: AnnotationGeometryKind.Box,
+        createDetection: (value) => ({ id: "created", rect: value as Rect }),
       });
       const send = (type: string, x: number, y: number, timeStamp = 0) =>
         display.emit(
@@ -3645,82 +3634,12 @@ describe("pixi interaction layer", () => {
       return { display, editingEngine, layer, onCommit, send };
     };
 
-    it("moves the selected detection on a press on its body", () => {
+    it("shows the creation cursor and creates everywhere off the handles", () => {
       const { display, editingEngine, layer, onCommit, send } = setup();
-      layer.setSelectedDetection({ detectionId: "selected" });
-      send("pointermove", 45, 45);
-      expect(display.cursor).toBe("move");
-      send("pointermove", 120, 40);
-      expect(display.cursor).toBe("crosshair");
-
-      send("pointerdown", 45, 45);
-      expect(editingEngine.getState().kind).toBe(
-        AnnotationGestureStateKind.Moving,
-      );
-      send("globalpointermove", 65, 45, 16);
-      send("pointerup", 65, 45, 400);
-      expect(onCommit).toHaveBeenCalledExactlyOnceWith(
-        {
-          id: "selected",
-          rect: { x: 60, y: 40, width: 40, height: 40 },
-        },
-        boxes.detections[0],
-      );
-      expect(
-        layer.getState().selectedPicks.map((pick) => pick.detection.id),
-      ).toEqual(["selected"]);
-      expect(editingEngine.hasCreationTool()).toBe(true);
-    });
-
-    it("moves any selected detection, not only the primary one", () => {
-      const { editingEngine, layer, onCommit, send } = setup();
-      layer.setSelectedDetection({ detectionIds: ["selected", "other"] });
-      expect(layer.getState().selectedPick?.detection.id).toBe("other");
-      send("pointerdown", 45, 45);
-      expect(editingEngine.getState()).toMatchObject({
-        activeDetectionId: "selected",
-        kind: AnnotationGestureStateKind.Moving,
-      });
-      send("globalpointermove", 45, 65, 16);
-      send("pointerup", 45, 65, 400);
-      expect(onCommit).toHaveBeenCalledExactlyOnceWith(
-        { id: "selected", rect: { x: 40, y: 60, width: 40, height: 40 } },
-        boxes.detections[0],
-      );
-    });
-
-    it("keeps creating on the selected detection unless the host opts in", () => {
-      const { display, editingEngine, layer, send } = setup(
-        AnnotationGeometryKind.Box,
-        undefined,
-        false,
-      );
-      layer.setSelectedDetection({ detectionId: "selected" });
-      send("pointermove", 45, 45);
-      expect(display.cursor).toBe("crosshair");
-      send("pointerdown", 45, 45);
-      expect(editingEngine.getState().kind).toBe(
-        AnnotationGestureStateKind.Creating,
-      );
-    });
-
-    it("keeps creating with an engine that cannot move while a tool is set", () => {
-      const { editingEngine, layer, send } = setup(
-        AnnotationGeometryKind.Box,
-        (engine) => ({ ...engine, beginMove: undefined }),
-      );
-      layer.setSelectedDetection({ detectionId: "selected" });
-      send("pointerdown", 45, 45);
-      expect(editingEngine.getState().kind).toBe(
-        AnnotationGestureStateKind.Creating,
-      );
-    });
-
-    it("starts a new annotation everywhere else", () => {
-      const { display, editingEngine, layer, onCommit, send } = setup();
-      layer.setSelectedDetection({ detectionId: "selected" });
-      // Another detection, a selected locked one or mask, and empty media.
+      // The selected detection's body, another detection, a selected locked
+      // one or mask, and empty media.
       for (const [x, y, select] of [
+        [45, 45, "selected"],
         [120, 40, "selected"],
         [40, 110, "locked"],
         [150, 120, "mask"],
@@ -3736,32 +3655,9 @@ describe("pixi interaction layer", () => {
         send("globalpointermove", x - 30, y - 30, 16);
         send("pointerup", x - 30, y - 30, 400);
       }
-      expect(onCommit).toHaveBeenCalledTimes(4);
+      expect(onCommit).toHaveBeenCalledTimes(5);
       for (const [detection, previous] of onCommit.mock.calls)
         expect([detection.id, previous]).toEqual(["created", null]);
-    });
-
-    it("keeps a multi-click draft's presses over the selected detection", () => {
-      const { editingEngine, layer, send } = setup(
-        AnnotationGeometryKind.Polygon,
-      );
-      layer.setSelectedDetection({ detectionId: "selected" });
-      send("pointerdown", 170, 140);
-      send("pointerup", 170, 140);
-      send("pointerdown", 45, 45, 400);
-      send("pointerup", 45, 45, 401);
-      expect(editingEngine.getState()).toMatchObject({
-        kind: AnnotationGestureStateKind.Creating,
-        preview: {
-          polygon: {
-            points: [
-              { x: 170, y: 140 },
-              { x: 45, y: 45 },
-              { x: 45, y: 45 },
-            ],
-          },
-        },
-      });
     });
   });
 

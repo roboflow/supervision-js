@@ -1459,58 +1459,6 @@ describe("annotation editing engine", () => {
     expect(drag(true)).toEqual(drag(false));
   });
 
-  it("moves a picked detection with a creation tool set", () => {
-    const onCommit = vi.fn();
-    const createDetection = vi.fn((geometry: Rect | readonly Point[]) => ({
-      rect: geometry as Rect,
-    }));
-    const engine = createAnnotationEditingEngine({ onCommit });
-    const tool = { geometry: AnnotationGeometryKind.Box, createDetection };
-    engine.setCreationTool(tool);
-    const detection = {
-      id: "box",
-      rect: { x: 50, y: 40, width: 40, height: 20 },
-    };
-    const frame = { mediaTime: 0, detections: [detection] };
-    const pick = pickDetectionAtPoint(frame, { x: 50, y: 40 })!;
-    const mediaDimensions = { width: 100, height: 80 };
-
-    engine.beginMove!(pick, {
-      point: { x: 50, y: 40 },
-      timestamp: 0,
-      mediaDimensions,
-    });
-    expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Moving);
-    engine.pointerMove({ point: { x: 90, y: 45 }, timestamp: 16 });
-    engine.pointerUp({ point: { x: 90, y: 45 }, timestamp: 32 });
-    // Bounded by the media as a move without a tool is.
-    expect(onCommit).toHaveBeenCalledExactlyOnceWith(
-      { ...detection, rect: { x: 80, y: 45, width: 40, height: 20 } },
-      detection,
-    );
-    expect(createDetection).not.toHaveBeenCalled();
-    expect(engine.hasCreationTool()).toBe(true);
-
-    for (const refused of [
-      { ...detection, locked: true },
-      {
-        ...detection,
-        mask: {
-          counts: "04",
-          encoding: DetectionMaskEncoding.CompressedRle,
-          height: 80,
-          width: 100,
-        },
-      },
-    ]) {
-      engine.beginMove!(
-        { ...pick, detection: refused },
-        { point: { x: 50, y: 40 }, timestamp: 0 },
-      );
-      expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Idle);
-    }
-  });
-
   it("resizes a box from anywhere along a side, not only its midpoint", () => {
     // left 60, right 140, top 70, bottom 130
     const rect = { x: 100, y: 100, width: 80, height: 60 };

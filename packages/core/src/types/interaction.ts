@@ -131,14 +131,6 @@ export interface MediaInteractionOptions extends Omit<
    */
   readonly hoverSelectedKeypoints?: boolean;
   /**
-   * With an editing engine's creation tool set, a press off the selection's
-   * handles that picks a selected detection neither locked nor a mask, its
-   * label included, moves that detection instead of starting a new
-   * annotation. Not while a multi-click draft is open. Needs an engine with
-   * `beginMove`. Defaults to false: such a press creates.
-   */
-  readonly moveSelectedWithCreationTool?: boolean;
-  /**
    * Reports selection identity changes. A stable, frame-unique detection id
    * may keep rendering as selected across later frames without re-emitting
    * this callback. The pick is the immutable frame snapshot where the
