@@ -59,6 +59,15 @@ const legacyBuiltInEditingEngineStaysAssignable: (
   engine: LegacyBuiltInEditingEngine,
 ) => BuiltInAnnotationEditingEngine = (engine) => engine;
 
+/** A configured engine written before `beginMove`, which stays optional. */
+type LegacyConfiguredEditingEngine = Omit<
+  ConfiguredAnnotationEditingEngine,
+  "beginMove"
+>;
+const legacyConfiguredEditingEngineStaysAssignable: (
+  engine: LegacyConfiguredEditingEngine,
+) => ConfiguredAnnotationEditingEngine = (engine) => engine;
+
 /** Factory results guarantee both capabilities without narrowing at the call site. */
 const factoryGuaranteesEditingConfiguration: (
   engine: ReturnType<typeof createAnnotationEditingEngine>,
@@ -70,6 +79,9 @@ describe("browser public contract compatibility", () => {
   it("keeps engines without handle and modifier capabilities assignable", () => {
     expect(typeof legacyEditingEngineStaysAssignable).toBe("function");
     expect(typeof legacyBuiltInEditingEngineStaysAssignable).toBe("function");
+    expect(typeof legacyConfiguredEditingEngineStaysAssignable).toBe(
+      "function",
+    );
     expect(typeof factoryGuaranteesEditingConfiguration).toBe("function");
     const configured: ConfiguredAnnotationEditingEngine =
       createAnnotationEditingEngine();

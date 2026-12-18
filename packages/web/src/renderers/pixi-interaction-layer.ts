@@ -178,13 +178,17 @@ export function createPixiInteractionLayer(options: {
   const handledPresses = new Map<number | undefined, AnnotationPointerInput>();
   let suppressedTap: AnnotationPointerInput | null = null;
   /**
-   * A Shift press on a selected box's resize handle toggles this pick if it
-   * ends as a click: it deselects it if `selected`, else adds it.
+   * The selection a press applies if it ends as a click, leaving the shape
+   * where it was. A Shift press on a selected box's resize handle deselects
+   * its pick, or adds it when it was not selected; a press on a member of a
+   * group move selects that member alone.
    */
-  let shiftClickToggle: {
+  let clickSelection: {
     readonly input: AnnotationPointerInput;
     readonly pick: DetectionPickResult;
-    readonly selected: boolean;
+    readonly kind: "deselect" | "add" | "select";
+    /** The selection at the press, which a `select` replaces only if unchanged. */
+    readonly selection?: readonly DetectionPickResult[];
   } | null = null;
   let defaultPress: {
     kind: "editing" | "marquee";
@@ -511,7 +515,7 @@ export function createPixiInteractionLayer(options: {
       isOtherEditingPointer(event)
     )
       return;
-    shiftClickToggle = null;
+    clickSelection = null;
     const point = getPoint(event);
     const input = toPointerInput(event, point);
     pointerPoint = point;
@@ -584,25 +588,53 @@ export function createPixiInteractionLayer(options: {
         suppressedTap = input;
         return;
       }
-      shiftClickToggle =
+      clickSelection =
         togglesSelection && pick
-          ? { input, pick, selected: isSelectedPick(pick) }
+          ? {
+              input,
+              pick,
+              kind: isSelectedPick(pick) ? "deselect" : "add",
+            }
           : null;
 
+      // A press on a member of a multi-selection moves the whole selection.
+      const companions =
+        pick &&
+        !handle &&
+        !event.shiftKey &&
+        engine.beginMove &&
+        !pick.detection.locked &&
+        !pick.detection.mask &&
+        !engine.hasCreationTool()
+          ? groupCompanions(pick)
+          : null;
+      const selects = pick && !handle && !engine.hasCreationTool();
       // Keep selection owned by this layer. The editing engine deliberately
       // treats a click as a cancelled move, so it cannot establish selection
       // itself; selecting here also makes resize handles available on the next
       // gesture.
-      if (pick && !handle && !engine.hasCreationTool()) {
-        setSelectedPick(pick);
-      }
+      if (selects && !companions) setSelectedPick(pick);
       const press = { kind: "editing" as const, input };
       defaultPress = press;
       rememberEditingPointer(input);
       if (handle && selected) {
         engine.beginHandleDrag(selected, handle, input);
+      } else if (pick && companions) {
+        engine.beginMove!(pick, input, companions);
       } else {
         engine.pointerDown(input, pick);
+      }
+      // A group the engine moves keeps its selection unless the press ends
+      // as a click; an engine that moves the member alone selects it now.
+      if (selects && companions) {
+        if (engine.getState().groupPreviews)
+          clickSelection = {
+            input,
+            pick,
+            kind: "select",
+            selection: selectedPicks,
+          };
+        else setSelectedPick(pick);
       }
       if (defaultPress === press) capturePress(press);
       suppressedTap = input;
@@ -640,8 +672,8 @@ export function createPixiInteractionLayer(options: {
       });
     }
     const editingEngine = options.editingEngine;
-    const toggle = shiftClickToggle;
-    shiftClickToggle = null;
+    const click = clickSelection;
+    clickSelection = null;
     if (
       editingEngine &&
       editingEngine.getState().kind !== AnnotationGestureStateKind.Idle
@@ -650,26 +682,43 @@ export function createPixiInteractionLayer(options: {
       const input = toPointerInput(event, getPoint(event));
       rememberEditingPointer(input);
       editingEngine.pointerUp(input);
-      // A resize handle that never moved leaves no preview: the press was a
-      // click. Frames may have changed since the press, so it removes what the
-      // selection holds of that detection now, or adds it as the frame has it.
+      // A shape or handle that never moved leaves no preview: the press was
+      // a click. Frames may have changed since the press, so it removes what
+      // the selection holds of that detection now, or adds or selects it as
+      // the frame has it.
       if (
-        toggle &&
-        samePointer(toggle.input, event) &&
-        before.kind === AnnotationGestureStateKind.Resizing &&
+        click &&
+        samePointer(click.input, event) &&
+        (before.kind === AnnotationGestureStateKind.Moving ||
+          before.kind === AnnotationGestureStateKind.Resizing) &&
         before.preview === null
       ) {
-        if (toggle.selected) {
+        if (click.kind === "deselect") {
           const kept = selectedPicks.filter(
             (candidate) =>
-              !haveSameDetectionPickIdentities([candidate], [toggle.pick]),
+              !haveSameDetectionPickIdentities([candidate], [click.pick]),
           );
           if (kept.length !== selectedPicks.length) setSelectedPicks(kept);
         } else {
           const current = filterPick(
-            followDetectionPickAcrossFrames(toggle.pick, activeFrame),
+            followDetectionPickAcrossFrames(click.pick, activeFrame),
           );
-          if (current) toggleSelectedPick(current);
+          if (current && click.kind === "add") toggleSelectedPick(current);
+          // A selection the host made during the press keeps what it chose,
+          // and one that already holds just this detection, maybe as another
+          // target, is this click's selection.
+          else if (
+            current &&
+            haveSameDetectionPickIdentities(
+              click.selection ?? [],
+              selectedPicks,
+            ) &&
+            !(
+              selectedPicks.length === 1 &&
+              haveSameDetectionPickIdentities(selectedPicks, [current])
+            )
+          )
+            setSelectedPick(current);
         }
       }
       notifyStateChange();
@@ -766,7 +815,7 @@ export function createPixiInteractionLayer(options: {
       editingPointer = null;
     if (press) defaultPress = null;
     captureReleased = false;
-    shiftClickToggle = null;
+    clickSelection = null;
     const tap = suppressedTap;
     if (press && tap && samePointer(tap, { pointerId })) suppressedTap = null;
     if (press?.kind === "marquee") {
@@ -1222,6 +1271,31 @@ export function createPixiInteractionLayer(options: {
       if (key === undefined) key = createSelectionKey(pick);
       return createSelectionKey(candidate) === key;
     });
+  }
+
+  /**
+   * The rest of the selection a press on one of its members moves with it,
+   * or null to move that member alone. The renderer hides, previews and
+   * translates moving detections by id, and its labels by `String(id)`, so a
+   * group needs ids that name one detection each, even as strings.
+   */
+  function groupCompanions(pick: DetectionPickResult): Detection[] | null {
+    if (selectedPicks.length < 2 || !isSelectedPick(pick)) return null;
+    const counts = new Map<string, number>();
+    for (const { id } of activeFrame?.detections ?? [])
+      if (id !== undefined)
+        counts.set(String(id), (counts.get(String(id)) ?? 0) + 1);
+    if (
+      selectedPicks.some(
+        ({ detection }) =>
+          detection.id === undefined || counts.get(String(detection.id)) !== 1,
+      )
+    )
+      return null;
+    const key = createSelectionKey(pick);
+    return selectedPicks.flatMap((candidate) =>
+      createSelectionKey(candidate) === key ? [] : [candidate.detection],
+    );
   }
 
   function resolveIdleCursor() {

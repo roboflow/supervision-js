@@ -405,23 +405,24 @@ export async function createPixiMediaScene(
   let displayFrameHandle: number | null = null;
   let deferredPresentedFrame: PresentedVideoFrame | null = null;
   /**
-   * The detection under an editing gesture. The base layers hide it while the
-   * annotation overlay draws its live preview, so an edit never shows beside a
-   * stale copy of itself.
+   * The detections under an editing gesture: the one it edits and, in a group
+   * move, every companion. The base layers hide them while the annotation
+   * overlay draws their live previews, so an edit never shows beside a stale
+   * copy of itself.
    *
    * Only those layers hide it. Labels, regions and masks read the plain
    * visibility state because nothing previews them; picking reads it because
    * the gesture's own selection would otherwise be dropped mid-drag; focus
    * reads it because its pick is retargeted at the preview.
    */
-  let editingDetectionId: string | number | null = null;
+  let editingDetectionIds: ReadonlySet<string | number> = new Set();
   const resolveContextState = (
     detection: DetectionFrame["detections"][number],
   ) => {
     const state = resolveAnnotationStyleState(detection, currentVisibility);
 
-    return editingDetectionId !== null &&
-      detection.id === editingDetectionId &&
+    return detection.id !== undefined &&
+      editingDetectionIds.has(detection.id) &&
       !state.hidden
       ? { ...state, hidden: true }
       : state;
@@ -866,18 +867,23 @@ export async function createPixiMediaScene(
           !isUnderEditingGesture(detection),
       })
     : undefined;
-  let fastTranslatedDetectionId: string | number | null = null;
+  const fastTranslatedDetectionIds = new Set<string | number>();
   const unsubscribeFastTranslate =
     options.editingEngine?.subscribeFastTranslate((id, dx, dy) => {
-      fastTranslatedDetectionId = id;
+      fastTranslatedDetectionIds.add(id);
       regionLayer.translateDetection(id, dx, dy);
       labelLayer?.translateDetection(id, dx, dy);
       heatmapLayer?.translateDetection(id, dx, dy);
-      renderNow();
+      // A group move translates its companions first, so the edited
+      // detection's own translation presents the whole group at once.
+      if (options.editingEngine?.getState().activeDetectionId === id)
+        renderNow();
     });
-  const redrawDetectionLayers = (id: string | number) => {
-    boxLayer.invalidateDetection(id);
-    vectorLayer.invalidateDetection(id);
+  const redrawDetectionLayers = (ids: Iterable<string | number>) => {
+    for (const id of ids) {
+      boxLayer.invalidateDetection(id);
+      vectorLayer.invalidateDetection(id);
+    }
     boxLayer.drawFrame(currentMediaTime, viewportScale);
     vectorLayer.drawFrame(currentMediaTime, viewportScale);
     regionLayer.drawFrame(currentMediaTime, viewportScale);
@@ -886,34 +892,44 @@ export async function createPixiMediaScene(
   const unsubscribeEditingState = options.editingEngine?.subscribe((state) => {
     // The brush paints into the detection's own mask and the overlay previews
     // no mask, so hiding it would blank the stroke as it is drawn.
-    const nextEditingId =
+    const nextEditingIds = new Set<string | number>();
+    if (
       (state.kind === AnnotationGestureStateKind.Moving ||
         state.kind === AnnotationGestureStateKind.Resizing ||
         state.kind === AnnotationGestureStateKind.Rotating) &&
       state.activeDetectionId !== null &&
       state.preview &&
       !state.preview.mask
-        ? state.activeDetectionId
-        : null;
+    ) {
+      nextEditingIds.add(state.activeDetectionId);
+      for (const { id } of state.groupPreviews ?? [])
+        if (id !== undefined) nextEditingIds.add(id);
+    }
 
-    if (nextEditingId !== editingDetectionId) {
-      const previous = editingDetectionId;
-      editingDetectionId = nextEditingId;
-      if (previous !== null) redrawDetectionLayers(previous);
-      if (nextEditingId !== null) redrawDetectionLayers(nextEditingId);
+    const changedIds = [
+      ...[...editingDetectionIds].filter((id) => !nextEditingIds.has(id)),
+      ...[...nextEditingIds].filter((id) => !editingDetectionIds.has(id)),
+    ];
+    if (changedIds.length > 0) {
+      editingDetectionIds = nextEditingIds;
+      redrawDetectionLayers(changedIds);
       drawInteractionPresentationLayer(currentMediaTime);
       renderNow();
     }
 
-    if (
-      state.kind === AnnotationGestureStateKind.Idle &&
-      fastTranslatedDetectionId !== null
-    ) {
-      const id = fastTranslatedDetectionId;
-      fastTranslatedDetectionId = null;
-      regionLayer.translateDetection(id, 0, 0);
-      labelLayer?.translateDetection(id, 0, 0);
-      heatmapLayer?.translateDetection(id, 0, 0);
+    // A translation lasts while its detection is drawn from a preview. A
+    // callback can start the next gesture before this one reports idle, so
+    // check every state.
+    const settled = [...fastTranslatedDetectionIds].filter(
+      (id) => !nextEditingIds.has(id),
+    );
+    if (settled.length > 0) {
+      for (const id of settled) {
+        fastTranslatedDetectionIds.delete(id);
+        regionLayer.translateDetection(id, 0, 0);
+        labelLayer?.translateDetection(id, 0, 0);
+        heatmapLayer?.translateDetection(id, 0, 0);
+      }
       regionLayer.drawFrame(currentMediaTime, viewportScale);
       labelLayer?.drawFrame(currentMediaTime, viewportScale);
       renderNow();
@@ -3582,15 +3598,17 @@ export async function createPixiMediaScene(
   function editingPreviewFor(detection: Detection): Detection | null {
     const state = options.editingEngine?.getState();
 
-    return state !== undefined &&
-      (state.kind === AnnotationGestureStateKind.Moving ||
-        state.kind === AnnotationGestureStateKind.Resizing ||
-        state.kind === AnnotationGestureStateKind.Rotating) &&
-      state.preview !== null &&
-      detection.id !== undefined &&
-      state.activeDetectionId === detection.id
-      ? state.preview
-      : null;
+    if (
+      state === undefined ||
+      (state.kind !== AnnotationGestureStateKind.Moving &&
+        state.kind !== AnnotationGestureStateKind.Resizing &&
+        state.kind !== AnnotationGestureStateKind.Rotating) ||
+      state.preview === null ||
+      detection.id === undefined
+    )
+      return null;
+    if (state.activeDetectionId === detection.id) return state.preview;
+    return state.groupPreviews?.find(({ id }) => id === detection.id) ?? null;
   }
 
   function isUnderEditingGesture(detection: Detection) {

@@ -147,6 +147,20 @@ export interface AnnotationEditingState {
    * report it; `createAnnotationEditingEngine()` always does.
    */
   readonly activePoint?: Point | null;
+  /**
+   * While `Moving` a group: the other detections that move with
+   * `activeDetectionId`, each with its id, from the press on. They keep their
+   * geometry until the move starts, then follow the pointer as `preview`
+   * does. `preview` stays the pressed detection's. Absent for a single
+   * detection, and always from an engine created without `onGroupCommit`.
+   */
+  readonly groupPreviews?: readonly Detection[];
+}
+
+/** One detection a group move changed, with the detection it replaces. */
+export interface AnnotationGroupCommit {
+  readonly detection: Detection;
+  readonly previous: Detection;
 }
 
 export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions {
@@ -176,8 +190,17 @@ export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions 
     detection: Detection,
     previous: Detection | null,
   ) => void;
+  /**
+   * Turns on group moves: `beginMove` with companions then moves them too,
+   * and their release calls this once, never `onCommit`, with every detection
+   * moved: the pressed one first, then the companions in the order
+   * `beginMove` received them. Apply them as one edit. Without it,
+   * `beginMove` ignores companions and moves the pressed detection alone.
+   */
+  readonly onGroupCommit?: (commits: readonly AnnotationGroupCommit[]) => void;
   /** Whole-edit cancellation; a contact interruption that retains a draft does not call this. */
   readonly onCancel?: () => void;
+  /** During a group move: once per moved detection, the companions first and the pressed detection last. */
   readonly onFastTranslate?: (
     id: string | number,
     dx: number,
@@ -221,6 +244,19 @@ export interface AnnotationEditingEngine {
     detection: Detection,
     handle: AnnotationHandleDefinition,
     input: AnnotationPointerInput,
+  ): void;
+  /**
+   * Starts moving the picked detection as `pointerDown` does without a
+   * creation tool. With `onGroupCommit`, `companions` move by the same
+   * pointer delta, each one kept inside the media on its own as a single move
+   * would be; locked and mask companions stay put. Locked and mask detections
+   * do not move. The renderer calls it for a press on a member of a
+   * multi-selection, with the rest of the selection as companions.
+   */
+  beginMove?(
+    pick: DetectionPickResult,
+    input: AnnotationPointerInput,
+    companions?: readonly Detection[],
   ): void;
   deleteVertex(detection: Detection, vertexIndex: number): Detection | null;
   /** Discards the gesture and all uncommitted draft vertices. */
