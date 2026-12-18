@@ -32,6 +32,7 @@ const MOVE_THRESHOLD = 4;
  */
 const HANDLE_MOVE_EPSILON = 0.001;
 const CLICK_CANCEL_MS = 250;
+/** Media pixels: the diagonal of a box drawn faster than CLICK_CANCEL_MS that counts as a click. */
 const CLICK_CANCEL_DIAGONAL = 25;
 const CLOSE_ZONE_SCREEN_PX = 12;
 
@@ -67,6 +68,8 @@ type ActiveGesture =
       start: AnnotationPointerInput;
       current: AnnotationPointerInput;
       moved: boolean;
+      /** Shift was held at the press: a box resizes about its center. */
+      fromCenter: boolean;
     };
 
 export function createAnnotationEditingEngine(
@@ -211,21 +214,18 @@ export function createAnnotationEditingEngine(
         );
         if (state !== next) return;
         const duration = input.timestamp - active.start.timestamp;
-        const diagonal =
-          Math.hypot(
-            input.point.x - active.start.point.x,
-            input.point.y - active.start.point.y,
-          ) * scale();
         const rect =
           activeTool?.geometry === AnnotationGeometryKind.OrientedBox &&
           preview.orientedBox
             ? getOrientedRectangleGeometry(preview.orientedBox)
             : preview.rect;
+        // The box's own size in media pixels, as drawn and bounded, at any zoom.
         if (
           !rect ||
           rect.width < 1 ||
           rect.height < 1 ||
-          (duration < CLICK_CANCEL_MS && diagonal <= CLICK_CANCEL_DIAGONAL) ||
+          (duration < CLICK_CANCEL_MS &&
+            Math.hypot(rect.width, rect.height) <= CLICK_CANCEL_DIAGONAL) ||
           activeTool?.shouldCommit?.(
             activeTool.geometry === AnnotationGeometryKind.OrientedBox
               ? preview.orientedBox!.points
@@ -312,6 +312,9 @@ export function createAnnotationEditingEngine(
       gesture = {
         current: input,
         detection,
+        fromCenter:
+          input.shiftKey === true &&
+          handle.kind === AnnotationHandleKind.Resize,
         handle,
         kind: "resize",
         moved: false,
@@ -518,6 +521,7 @@ export function createAnnotationEditingEngine(
       input.point,
       input.mediaDimensions ?? active.start.mediaDimensions,
       active.start.point,
+      active.fromCenter,
     );
     if (
       active.handle.kind !== AnnotationHandleKind.Rotate ||
