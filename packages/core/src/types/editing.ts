@@ -194,7 +194,10 @@ export interface AnnotationEditingEngine {
     detection: Detection,
     viewportScale?: number,
   ): readonly AnnotationHandleDefinition[];
-  /** Recompute an already-moved rotation preview without moving or committing. */
+  /**
+   * Recompute an already-moved rotation preview without moving or committing.
+   * A box resize reads Shift once, at the press, and ignores later changes.
+   */
   setModifiers?(modifiers: AnnotationModifierKeys): void;
   setCreationTool(tool: AnnotationCreationTool | null): void;
   pointerDown(
@@ -210,6 +213,10 @@ export interface AnnotationEditingEngine {
   /** Remove the last multi-click draft vertex. Returns false when no path is active.
    * Consumes the final vertex by cancelling the draft, without committing it. */
   undoCreation?(): boolean;
+  /**
+   * With `input.shiftKey`, a box corner or side resizes the box about its
+   * center for the whole drag. Oriented boxes resize from the opposite edge.
+   */
   beginHandleDrag(
     detection: Detection,
     handle: AnnotationHandleDefinition,

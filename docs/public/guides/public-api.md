@@ -463,6 +463,15 @@ Select mode changes selection without starting a move. Shift-click and the
 secondary button still delete an editable polygon/polyline vertex when its
 selected vertex handle is hit; active creation tools keep their gesture priority.
 
+Shift held when a box corner or side handle is pressed resizes the box about
+its center for the whole drag: the opposite corner or side moves by as much the
+other way. Shift is read at the press only, so letting it go or pressing it
+later changes nothing. Each edge is then kept inside the media on its own, so a
+box grown past an edge is cut there, and that bound wins over the 5 pixel
+minimum size. Oriented boxes resize from the opposite edge with or without
+Shift. With `multiSelect`, a Shift press on a selected box's resize handle
+starts that resize; released without moving, it still toggles the selection.
+
 By default a plain click on a vertex or an edge's midpoint handle edits
 nothing: a drag moves the vertex or inserts one. To edit paths on click, pass
 `vertexClick: "delete"` to `createAnnotationEditingEngine()`, which deletes a
@@ -478,6 +487,17 @@ moves it and never counts as a click. Moving a whole shape still waits for the
 pointer to travel 4 pixels, so a click on a shape never moves it. Pass
 `viewportScale` to `createAnnotationEditingEngine()` to measure those pixels on
 screen; without it they are media pixels.
+
+A box or oriented box released less than 250 ms after its press is a click,
+and is dropped with the creation tool's `onRejected()`, when the diagonal of
+the box as drawn, inside the media, is 25 media pixels or less. That size does
+not depend on the zoom: zoomed out, a quick small drag already draws a box big
+enough to keep.
+
+While a creation tool is set, a press on the selection's handles still grabs
+them, and every other press starts a new annotation, or adds a point to an open
+multi-click draft. The renderer then shows the creation cursor everywhere off
+the selection's handles, over detections too.
 
 Use `interaction.onPointerPress` when a host gesture needs the renderer's
 resolved target before selection or editing begins. It receives normalized

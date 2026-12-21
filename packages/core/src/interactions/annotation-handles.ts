@@ -169,6 +169,8 @@ export function dragAnnotationHandle(
   point: Point,
   mediaDimensions?: Pick<Rect, "width" | "height">,
   startPoint?: Point,
+  /** Resize an axis-aligned box about its center: each dragged edge's opposite edge mirrors it. */
+  fromCenter = false,
 ): AnnotationHandleDrag {
   if (detection.orientedBox && handle.id.startsWith("obb-")) {
     const rectangle = getOrientedRectangleGeometry(detection.orientedBox);
@@ -226,12 +228,9 @@ export function dragAnnotationHandle(
     }
   }
   if (detection.rect && handle.kind === AnnotationHandleKind.Resize) {
-    const { rect, point: placed } = resizeRect(
-      detection.rect,
-      handle.id,
-      point,
-      mediaDimensions,
-    );
+    const { rect, point: placed } = fromCenter
+      ? resizeRectFromCenter(detection.rect, handle.id, point, mediaDimensions)
+      : resizeRect(detection.rect, handle.id, point, mediaDimensions);
     const boxRelative = detection.keypoints?.boxRelative;
     if (!detection.keypoints || !boxRelative?.some(Boolean)) {
       return { detection: { ...detection, rect }, point: placed };
@@ -540,6 +539,83 @@ function resizeRect(
           ? bottom
           : along(point.y, top, bottom),
     },
+  };
+}
+
+/**
+ * Moves the edges `handle` names to `point` and their opposite edges by as
+ * much the other way, so the box keeps its center. Every edge is then bounded
+ * by the media on its own: a box grown past an edge is cut there. The box
+ * keeps `minimumSize`, and a drag across the center gives the same box. A box
+ * wholly outside the media comes back inside it at that size.
+ */
+function resizeRectFromCenter(
+  rect: Rect,
+  handle: string,
+  point: Point,
+  mediaDimensions?: Pick<Rect, "width" | "height">,
+  minimumSize = 5,
+): { readonly rect: Rect; readonly point: Point } {
+  const axis = (
+    dragged: boolean,
+    center: number,
+    size: number,
+    pointer: number,
+    toward: -1 | 1,
+    extent?: number,
+  ) => {
+    const bound = (value: number) =>
+      extent === undefined ? value : Math.max(0, Math.min(value, extent));
+    let from = bound(center - size / 2);
+    let to = bound(center + size / 2);
+    // A box wholly outside the media has nothing to keep on this axis: it gets
+    // the minimum size, at the media's edge nearest to it.
+    if (extent !== undefined && size > 0 && to <= from) {
+      const kept = Math.min(minimumSize, extent);
+      from = Math.min(from, extent - kept);
+      to = from + kept;
+    }
+    // Along a side, the handle is the side's point nearest the pointer.
+    const unchanged = {
+      from,
+      to,
+      placed: Math.max(from, Math.min(pointer, to)),
+    };
+    if (!dragged) return unchanged;
+    const half = Math.max(Math.abs(pointer - center), minimumSize / 2);
+    const side = pointer === center ? toward : pointer < center ? -1 : 1;
+    const resized = {
+      from: bound(center - half),
+      to: bound(center + half),
+      placed: bound(center + side * half),
+    };
+    // A center outside the media can cut the whole axis away: keep it as it was.
+    return resized.to > resized.from ? resized : unchanged;
+  };
+  const x = axis(
+    handle.includes("w") || handle.includes("e"),
+    rect.x,
+    rect.width,
+    point.x,
+    handle.includes("w") ? -1 : 1,
+    mediaDimensions?.width,
+  );
+  const y = axis(
+    handle.includes("n") || handle.includes("s"),
+    rect.y,
+    rect.height,
+    point.y,
+    handle.includes("n") ? -1 : 1,
+    mediaDimensions?.height,
+  );
+  return {
+    rect: {
+      x: (x.from + x.to) / 2,
+      y: (y.from + y.to) / 2,
+      width: x.to - x.from,
+      height: y.to - y.from,
+    },
+    point: { x: x.placed, y: y.placed },
   };
 }
 
