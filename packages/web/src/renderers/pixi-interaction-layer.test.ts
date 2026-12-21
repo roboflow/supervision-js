@@ -561,14 +561,17 @@ describe("pixi interaction layer", () => {
         pointerId: 1,
       });
       display.emit("pointerdown", press);
-      expect(layer.getState().selectedPicks).toEqual([]);
+      // Shift on a box's resize handle resizes from the center if dragged, so
+      // its click toggles the selection at the release instead.
+      const resizes = geometry === "box";
+      expect(layer.getState().selectedPicks).toHaveLength(resizes ? 1 : 0);
       display.emit("pointerup", press);
       display.emit("pointertap", press);
       expect(layer.getState().selectedPicks).toEqual([]);
       expect(editingEngine.getState().kind).toBe(
         AnnotationGestureStateKind.Idle,
       );
-      expect(beginHandleDrag).not.toHaveBeenCalled();
+      expect(beginHandleDrag).toHaveBeenCalledTimes(resizes ? 1 : 0);
       layer.destroy();
     },
   );
@@ -3470,6 +3473,269 @@ describe("pixi interaction layer", () => {
 
     expect(layer.getState().selectedPick?.detection.id).toBe("player-1");
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a Shift click on a selected box's resize handle", () => {
+    const box = { id: "box", rect: { x: 50, y: 40, width: 40, height: 20 } };
+    const setup = (detections: Detection[] = [box]) => {
+      let active: DetectionFrame | undefined = { ...frame, detections };
+      const editingEngine = createAnnotationEditingEngine();
+      const layer = createPixiInteractionLayer({
+        Container: FakeContainer as never,
+        Rectangle: FakeRectangle as never,
+        canInteract: () => true,
+        detectionTimeline: createTimeline(() => active),
+        editingEngine,
+        interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
+      });
+      const display = layer.createDisplay({
+        width: 100,
+        height: 80,
+      }) as FakeContainer;
+      layer.drawFrame(frame.mediaTime);
+      layer.setSelectedDetection({ detectionId: "box" });
+      const send = (type: string, pointerId = 1, x = 70, y = 50) =>
+        display.emit(
+          type,
+          createPointerEvent(display, x, y, {
+            button: 0,
+            pointerId,
+            shiftKey: pointerId === 1,
+          }),
+        );
+      return {
+        layer,
+        send,
+        show(
+          next: DetectionFrame | undefined,
+          mediaTime = next?.mediaTime ?? 0,
+        ) {
+          active = next;
+          layer.drawFrame(mediaTime);
+        },
+        selection: () =>
+          layer.getState().selectedPicks.map(({ detection }) => detection.id),
+      };
+    };
+
+    it.each([
+      ["the detection moved", [{ ...box, rect: { ...box.rect, x: 55 } }]],
+      ["the detection is gone", []],
+    ])("toggles it as the frame now has it when %s", (_, detections) => {
+      const { send, show, selection } = setup();
+      send("pointerdown");
+      show({ ...frame, detections, mediaTime: 1 });
+      send("pointerup");
+      send("pointertap");
+      expect(selection()).toEqual([]);
+    });
+
+    it("deselects it across a gap in the frames, and never adds it back", () => {
+      const moved = { ...box, rect: { ...box.rect, x: 55 } };
+      const first = setup();
+      first.send("pointerdown");
+      // The next frame has not arrived when the press ends.
+      first.show(undefined, 1);
+      first.send("pointerup");
+      first.send("pointertap");
+      first.show({ ...frame, detections: [moved], mediaTime: 1 });
+      expect(first.selection()).toEqual([]);
+
+      const second = setup();
+      second.send("pointerdown");
+      second.show({ ...frame, detections: [], mediaTime: 1 });
+      second.show({ ...frame, detections: [moved], mediaTime: 2 });
+      second.send("pointerup");
+      second.send("pointertap");
+      expect(second.selection()).toEqual([]);
+    });
+
+    it.each([
+      ["the same frame", false],
+      ["the frame sent again during the press", true],
+    ])(
+      "removes only the clicked box of two that share an id, on %s",
+      (_, again) => {
+        const twins = [
+          box,
+          { ...box, rect: { ...box.rect, x: 20, width: 16 } },
+        ];
+        const { layer, send, show } = setup(twins);
+        const indexes = () =>
+          layer.getState().selectedPicks.map((pick) => pick.detectionIndex);
+        layer.setSelectedDetection({ detectionIndex: 0 });
+        // The second twin's body, then its own south-east corner.
+        send("pointerdown", 1, 20, 40);
+        send("pointerup", 1, 20, 40);
+        send("pointertap", 1, 20, 40);
+        expect(indexes()).toEqual([0, 1]);
+
+        send("pointerdown", 1, 28, 50);
+        if (again)
+          show({ ...frame, detections: twins.map((twin) => ({ ...twin })) });
+        send("pointerup", 1, 28, 50);
+        send("pointertap", 1, 28, 50);
+        expect(indexes()).toEqual([0]);
+      },
+    );
+
+    it("adds an unselected detection lying under the handle", () => {
+      const under = {
+        id: "under",
+        rect: { x: 70, y: 50, width: 10, height: 10 },
+      };
+      const { send, selection } = setup([box, under]);
+      send("pointerdown");
+      send("pointerup");
+      send("pointertap");
+      expect(selection()).toEqual(["box", "under"]);
+    });
+
+    it("still toggles after another pointer's ignored press", () => {
+      const { send, selection } = setup();
+      send("pointerdown");
+      send("pointerdown", 2, 10, 10);
+      send("pointerup", 2, 10, 10);
+      send("pointerup");
+      send("pointertap");
+      expect(selection()).toEqual([]);
+    });
+  });
+
+  describe("with a creation tool set", () => {
+    const boxes: DetectionFrame = {
+      ...frame,
+      detections: [
+        { id: "selected", rect: { x: 40, y: 40, width: 40, height: 40 } },
+        { id: "other", rect: { x: 120, y: 40, width: 40, height: 40 } },
+        {
+          id: "locked",
+          locked: true,
+          rect: { x: 40, y: 110, width: 30, height: 30 },
+        },
+        {
+          id: "mask",
+          mask: encodeBinaryMask(new Uint8Array([1]), 1, 1),
+          rect: { x: 150, y: 120, width: 20, height: 20 },
+        },
+      ],
+    };
+    const setup = () => {
+      const onCommit = vi.fn();
+      const editingEngine = createAnnotationEditingEngine({ onCommit });
+      const layer = createPixiInteractionLayer({
+        Container: FakeContainer as never,
+        Rectangle: FakeRectangle as never,
+        canInteract: () => true,
+        detectionTimeline: createTimeline(boxes),
+        editingEngine,
+        interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
+        pickMaskDetectionAtPoint: (point) =>
+          point.x === 150 && point.y === 120
+            ? {
+                detection: boxes.detections[3]!,
+                detectionIndex: 3,
+                frame: boxes,
+                mediaTime: boxes.mediaTime,
+                point,
+                target: DetectionPickTarget.Mask,
+              }
+            : null,
+      });
+      const display = layer.createDisplay({
+        width: 200,
+        height: 160,
+      }) as FakeContainer;
+      layer.drawFrame(frame.mediaTime);
+      editingEngine.setCreationTool({
+        geometry: AnnotationGeometryKind.Box,
+        createDetection: (value) => ({ id: "created", rect: value as Rect }),
+      });
+      const send = (type: string, x: number, y: number, timeStamp = 0) =>
+        display.emit(
+          type,
+          createPointerEvent(display, x, y, {
+            button: 0,
+            pointerId: 1,
+            timeStamp,
+          }),
+        );
+      return { display, editingEngine, layer, onCommit, send };
+    };
+
+    it("shows the creation cursor and creates everywhere off the handles", () => {
+      const { display, editingEngine, layer, onCommit, send } = setup();
+      // The selected detection's body, another detection, a selected locked
+      // one or mask, and empty media.
+      for (const [x, y, select] of [
+        [45, 45, "selected"],
+        [120, 40, "selected"],
+        [40, 110, "locked"],
+        [150, 120, "mask"],
+        [170, 140, "selected"],
+      ] as const) {
+        layer.setSelectedDetection({ detectionId: select });
+        send("pointermove", x, y);
+        expect(display.cursor).toBe("crosshair");
+        send("pointerdown", x, y);
+        expect(editingEngine.getState().kind).toBe(
+          AnnotationGestureStateKind.Creating,
+        );
+        send("globalpointermove", x - 30, y - 30, 16);
+        send("pointerup", x - 30, y - 30, 400);
+      }
+      expect(onCommit).toHaveBeenCalledTimes(5);
+      for (const [detection, previous] of onCommit.mock.calls)
+        expect([detection.id, previous]).toEqual(["created", null]);
+    });
+  });
+
+  it("resizes a selected box about its center on a Shift drag of its corner, and toggles it on a Shift click", () => {
+    const onCommit = vi.fn();
+    const editingEngine = createAnnotationEditingEngine({ onCommit });
+    const box = { id: "box", rect: { x: 50, y: 50, width: 40, height: 20 } };
+    const layer = createPixiInteractionLayer({
+      Container: FakeContainer as never,
+      Rectangle: FakeRectangle as never,
+      canInteract: () => true,
+      detectionTimeline: createTimeline({ ...frame, detections: [box] }),
+      editingEngine,
+      interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
+    });
+    const display = layer.createDisplay({
+      width: 120,
+      height: 100,
+    }) as FakeContainer;
+    layer.drawFrame(frame.mediaTime);
+    layer.setSelectedDetection({ detectionId: "box" });
+    const send = (type: string, x: number, y: number) =>
+      display.emit(
+        type,
+        createPointerEvent(display, x, y, {
+          button: 0,
+          pointerId: 1,
+          shiftKey: true,
+        }),
+      );
+    const selection = () =>
+      layer.getState().selectedPicks.map((pick) => pick.detection.id);
+
+    // The south-east corner, which also lies on the box.
+    send("pointerdown", 70, 60);
+    send("globalpointermove", 80, 65);
+    send("pointerup", 80, 65);
+    send("pointertap", 80, 65);
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+      { ...box, rect: { x: 50, y: 50, width: 60, height: 30 } },
+      box,
+    );
+    expect(selection()).toEqual(["box"]);
+
+    send("pointerdown", 70, 60);
+    send("pointerup", 70, 60);
+    send("pointertap", 70, 60);
+    expect(onCommit).toHaveBeenCalledOnce();
+    expect(selection()).toEqual([]);
   });
 });
 

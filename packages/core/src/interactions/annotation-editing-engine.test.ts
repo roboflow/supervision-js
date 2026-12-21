@@ -1187,6 +1187,314 @@ describe("annotation editing engine", () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    // Zoomed out to 30%, a quick 20 screen-pixel drag draws a 66 pixel box: kept.
+    [0.3, { x: 66, y: 0 }, true],
+    // Zoomed in to 400%, a quick 60 screen-pixel drag draws a 15 pixel box: dropped.
+    [4, { x: 15, y: 0 }, false],
+  ])(
+    "measures the quick-click cancel on the box in media pixels at zoom %s",
+    (zoom, offset, kept) => {
+      const onCommit = vi.fn();
+      const onRejected = vi.fn();
+      const engine = createAnnotationEditingEngine({
+        onCommit,
+        viewportScale: () => zoom,
+      });
+      engine.setCreationTool({
+        geometry: AnnotationGeometryKind.Box,
+        createDetection: (geometry) => ({ rect: geometry as Rect }),
+        onRejected,
+      });
+      const start = { x: 100, y: 100 };
+      const end = { x: start.x + offset.x, y: start.y + 10 };
+      engine.pointerDown({ point: start, timestamp: 0 });
+      engine.pointerMove({ point: end, timestamp: 100 });
+      engine.pointerUp({ point: end, timestamp: 100 });
+      expect(onCommit).toHaveBeenCalledTimes(kept ? 1 : 0);
+      expect(onRejected).toHaveBeenCalledTimes(kept ? 0 : 1);
+    },
+  );
+
+  it("measures the quick-click cancel on the box bounded by the media, not the pointer", () => {
+    const onCommit = vi.fn();
+    const onRejected = vi.fn();
+    const engine = createAnnotationEditingEngine({ onCommit });
+    engine.setCreationTool({
+      geometry: AnnotationGeometryKind.Box,
+      createDetection: (geometry) => ({ rect: geometry as Rect }),
+      onRejected,
+    });
+    const mediaDimensions = { width: 100, height: 80 };
+    // The pointer travels 100 pixels, but the box stops 15 by 20 at the corner.
+    const draw = (timestamp: number) => {
+      engine.pointerDown({
+        point: { x: 85, y: 60 },
+        timestamp: 0,
+        mediaDimensions,
+      });
+      engine.pointerUp({
+        point: { x: 145, y: 140 },
+        timestamp,
+        mediaDimensions,
+      });
+    };
+    draw(100);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onRejected).toHaveBeenCalledOnce();
+    // Drawn slowly, the same small box is kept.
+    draw(300);
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+      { rect: { x: 92.5, y: 70, width: 15, height: 20 } },
+      null,
+    );
+  });
+
+  it.each([
+    ["left of it", [-30, 40], "e", [-28, 40], [2.5, 40, 5, 20]],
+    ["right of it", [130, 40], "w", [128, 40], [97.5, 40, 5, 20]],
+    ["above it", [50, -30], "s", [50, -28], [50, 2.5, 20, 5]],
+    // The axis a side does not drag would be cut away too.
+    ["above it, by a side", [50, -30], "e", [70, -30], [50, 2.5, 40, 5]],
+    // Dragged far enough to reach the media, it is the part inside.
+    ["left of it, into it", [-30, 40], "e", [10, 40], [5, 40, 10, 20]],
+  ] as const)(
+    "brings a box wholly outside the media back at a positive size on a Shift resize: %s",
+    (_, center, id, to, [x, y, width, height]) => {
+      const onCommit = vi.fn();
+      const engine = createAnnotationEditingEngine({ onCommit });
+      const detection = {
+        id: "box",
+        rect: { x: center[0], y: center[1], width: 20, height: 20 },
+      };
+      const handle = engine
+        .getHandles(detection)
+        .find((candidate) => candidate.id === id)!;
+      engine.beginHandleDrag(detection, handle, {
+        point: handle.point,
+        timestamp: 0,
+        shiftKey: true,
+        mediaDimensions: { width: 100, height: 80 },
+      });
+      const point = { x: to[0], y: to[1] };
+      engine.pointerMove({ point, timestamp: 8 });
+      engine.pointerUp({ point, timestamp: 16 });
+      expect(onCommit).toHaveBeenLastCalledWith(
+        { ...detection, rect: { x, y, width, height } },
+        detection,
+      );
+    },
+  );
+
+  it("resizes a box about its center while Shift was held at the press", () => {
+    const onCommit = vi.fn();
+    const engine = createAnnotationEditingEngine({ onCommit });
+    const detection = {
+      id: "box",
+      rect: { x: 50, y: 50, width: 20, height: 10 },
+    };
+    const handle = (id: string) =>
+      engine.getHandles(detection).find((candidate) => candidate.id === id)!;
+    const mediaDimensions = { width: 100, height: 100 };
+
+    // The south-east corner moves 10 right and 5 down; the north-west one
+    // moves as far the other way.
+    engine.beginHandleDrag(detection, handle("se"), {
+      point: { x: 60, y: 55 },
+      timestamp: 0,
+      shiftKey: true,
+      mediaDimensions,
+    });
+    engine.pointerMove({ point: { x: 70, y: 60 }, timestamp: 16 });
+    expect(engine.getState().preview?.rect).toEqual({
+      x: 50,
+      y: 50,
+      width: 40,
+      height: 20,
+    });
+    expect(engine.getState().activePoint).toEqual({ x: 70, y: 60 });
+    // Shift is read at the press: letting it go keeps the center.
+    engine.pointerUp({
+      point: { x: 70, y: 60 },
+      timestamp: 32,
+      shiftKey: false,
+    });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...detection, rect: { x: 50, y: 50, width: 40, height: 20 } },
+      detection,
+    );
+
+    // A side moves its opposite side only.
+    engine.beginHandleDrag(detection, handle("e"), {
+      point: { x: 60, y: 50 },
+      timestamp: 0,
+      shiftKey: true,
+      mediaDimensions,
+    });
+    engine.pointerMove({ point: { x: 65, y: 80 }, timestamp: 8 });
+    engine.pointerUp({ point: { x: 65, y: 80 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...detection, rect: { x: 50, y: 50, width: 30, height: 10 } },
+      detection,
+    );
+
+    // Past the media edge the far side is cut there, as the near one is.
+    engine.beginHandleDrag(detection, handle("w"), {
+      point: { x: 40, y: 50 },
+      timestamp: 0,
+      shiftKey: true,
+      mediaDimensions,
+    });
+    engine.pointerMove({ point: { x: -20, y: 50 }, timestamp: 8 });
+    engine.pointerUp({ point: { x: -20, y: 50 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...detection, rect: { x: 50, y: 50, width: 100, height: 10 } },
+      detection,
+    );
+    engine.beginHandleDrag(detection, handle("w"), {
+      point: { x: 40, y: 50 },
+      timestamp: 0,
+      shiftKey: true,
+      mediaDimensions: { width: 80, height: 100 },
+    });
+    engine.pointerMove({ point: { x: 10, y: 50 }, timestamp: 8 });
+    engine.pointerUp({ point: { x: 10, y: 50 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...detection, rect: { x: 45, y: 50, width: 70, height: 10 } },
+      detection,
+    );
+
+    // Across the center the box keeps its minimum size.
+    engine.beginHandleDrag(detection, handle("se"), {
+      point: { x: 60, y: 55 },
+      timestamp: 0,
+      shiftKey: true,
+      mediaDimensions,
+    });
+    engine.pointerMove({ point: { x: 49, y: 50 }, timestamp: 8 });
+    engine.pointerUp({ point: { x: 49, y: 50 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...detection, rect: { x: 50, y: 50, width: 5, height: 5 } },
+      detection,
+    );
+
+    // A box partly outside the media keeps its own center.
+    const outside = {
+      id: "outside",
+      rect: { x: 10, y: 40, width: 40, height: 20 },
+    };
+    engine.beginHandleDrag(
+      outside,
+      engine.getHandles(outside).find((candidate) => candidate.id === "e")!,
+      {
+        point: { x: 30, y: 40 },
+        timestamp: 0,
+        shiftKey: true,
+        mediaDimensions: { width: 100, height: 80 },
+      },
+    );
+    engine.pointerMove({ point: { x: 17, y: 40 }, timestamp: 8 });
+    expect(engine.getState().activePoint).toEqual({ x: 17, y: 40 });
+    engine.pointerUp({ point: { x: 17, y: 40 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...outside, rect: { x: 10, y: 40, width: 14, height: 20 } },
+      outside,
+    );
+
+    // A center outside the media that would cut the axis away keeps it.
+    const offside = {
+      id: "offside",
+      rect: { x: -5, y: 40, width: 40, height: 20 },
+    };
+    engine.beginHandleDrag(
+      offside,
+      engine.getHandles(offside).find((candidate) => candidate.id === "e")!,
+      {
+        point: { x: 15, y: 40 },
+        timestamp: 0,
+        shiftKey: true,
+        mediaDimensions: { width: 100, height: 80 },
+      },
+    );
+    engine.pointerMove({ point: { x: 0, y: 40 }, timestamp: 8 });
+    engine.pointerUp({ point: { x: 0, y: 40 }, timestamp: 16 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...offside, rect: { x: 7.5, y: 40, width: 15, height: 20 } },
+      offside,
+    );
+
+    // A box in the media's corner stays inside it, below the minimum size.
+    const corner = {
+      id: "corner",
+      rect: { x: 98, y: 78, width: 4, height: 4 },
+    };
+    const northwest = engine
+      .getHandles(corner)
+      .find((candidate) => candidate.id === "nw")!;
+    engine.beginHandleDrag(corner, northwest, {
+      point: northwest.point,
+      timestamp: 0,
+      shiftKey: true,
+      mediaDimensions: { width: 100, height: 80 },
+    });
+    engine.pointerMove({ point: { x: 97, y: 77 }, timestamp: 16 });
+    expect(engine.getState().activePoint).toEqual({ x: 95.5, y: 75.5 });
+    engine.pointerUp({ point: { x: 97, y: 77 }, timestamp: 32 });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...corner, rect: { x: 97.75, y: 77.75, width: 4.5, height: 4.5 } },
+      corner,
+    );
+
+    // Shift pressed only after the press resizes from the opposite corner.
+    engine.beginHandleDrag(detection, handle("se"), {
+      point: { x: 60, y: 55 },
+      timestamp: 0,
+      mediaDimensions,
+    });
+    engine.pointerMove({
+      point: { x: 70, y: 60 },
+      timestamp: 8,
+      shiftKey: true,
+    });
+    engine.pointerUp({
+      point: { x: 70, y: 60 },
+      timestamp: 16,
+      shiftKey: true,
+    });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      { ...detection, rect: { x: 55, y: 52.5, width: 30, height: 15 } },
+      detection,
+    );
+  });
+
+  it("keeps an oriented box's resize on its opposite edge with Shift", () => {
+    const onCommit = vi.fn();
+    const engine = createAnnotationEditingEngine({ onCommit });
+    const detection = {
+      id: "obb",
+      orientedBox: createOrientedBoxGeometry({
+        x: 50,
+        y: 50,
+        width: 20,
+        height: 10,
+      }),
+    };
+    const east = engine
+      .getHandles(detection)
+      .find((candidate) => candidate.id === "obb-e")!;
+    const drag = (shiftKey: boolean) => {
+      engine.beginHandleDrag(detection, east, {
+        point: east.point,
+        timestamp: 0,
+        shiftKey,
+      });
+      engine.pointerMove({ point: { x: 70, y: 50 }, timestamp: 8, shiftKey });
+      engine.pointerUp({ point: { x: 70, y: 50 }, timestamp: 16, shiftKey });
+      return onCommit.mock.lastCall?.[0];
+    };
+    expect(drag(true)).toEqual(drag(false));
+  });
+
   it("resizes a box from anywhere along a side, not only its midpoint", () => {
     // left 60, right 140, top 70, bottom 130
     const rect = { x: 100, y: 100, width: 80, height: 60 };
