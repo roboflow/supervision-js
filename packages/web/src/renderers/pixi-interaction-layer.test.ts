@@ -3737,6 +3737,218 @@ describe("pixi interaction layer", () => {
     expect(onCommit).toHaveBeenCalledOnce();
     expect(selection()).toEqual([]);
   });
+
+  describe("a press on a member of a multi-selection", () => {
+    const groupFrame: DetectionFrame = {
+      ...frame,
+      detections: [
+        { id: 1, rect: { x: 40, y: 40, width: 40, height: 40 } },
+        { id: "b", rect: { x: 120, y: 40, width: 40, height: 40 } },
+        {
+          id: "locked",
+          locked: true,
+          rect: { x: 40, y: 110, width: 30, height: 30 },
+        },
+      ],
+    };
+    const setup = ({
+      detections = groupFrame.detections,
+      group = true,
+      tool = false,
+    } = {}) => {
+      const onCommit = vi.fn();
+      const onGroupCommit = vi.fn();
+      const editingEngine = createAnnotationEditingEngine({
+        onCommit,
+        ...(group ? { onGroupCommit } : {}),
+      });
+      const layer = createPixiInteractionLayer({
+        Container: FakeContainer as never,
+        Rectangle: FakeRectangle as never,
+        canInteract: () => true,
+        detectionTimeline: createTimeline({ ...groupFrame, detections }),
+        editingEngine,
+        interaction: {
+          mode: MediaInteractionMode.Always,
+          multiSelect: true,
+        },
+      });
+      const display = layer.createDisplay({
+        width: 200,
+        height: 160,
+      }) as FakeContainer;
+      layer.drawFrame(frame.mediaTime);
+      if (tool)
+        editingEngine.setCreationTool({
+          geometry: AnnotationGeometryKind.Box,
+          createDetection: (rect) => ({ id: "created", rect: rect as Rect }),
+        });
+      const send = (
+        type: string,
+        x: number,
+        y: number,
+        timeStamp = 0,
+        shiftKey = false,
+      ) =>
+        display.emit(
+          type,
+          createPointerEvent(display, x, y, {
+            button: 0,
+            pointerId: 1,
+            shiftKey,
+            timeStamp,
+          }),
+        );
+      const selection = () =>
+        layer.getState().selectedPicks.map(({ detection }) => detection.id);
+      return { editingEngine, layer, onCommit, onGroupCommit, send, selection };
+    };
+    const moved = (detection: Detection, dx: number): Detection => ({
+      ...detection,
+      rect: { ...detection.rect!, x: detection.rect!.x + dx },
+    });
+    const [first, second, locked] = groupFrame.detections as [
+      Detection,
+      Detection,
+      Detection,
+    ];
+
+    it("drags the whole selection and keeps it selected", () => {
+      const { editingEngine, layer, onCommit, onGroupCommit, send, selection } =
+        setup();
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      expect(selection()).toEqual([1, "b"]);
+      expect(editingEngine.getState().groupPreviews).toEqual([second]);
+      send("globalpointermove", 55, 45, 16);
+      send("pointerup", 55, 45, 32);
+      send("pointertap", 55, 45, 32);
+      expect(onGroupCommit).toHaveBeenCalledExactlyOnceWith([
+        { detection: moved(first, 10), previous: first },
+        { detection: moved(second, 10), previous: second },
+      ]);
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(selection()).toEqual([1, "b"]);
+    });
+
+    it("selects that member alone on a click, and Shift still toggles it", () => {
+      const { layer, onGroupCommit, send, selection } = setup();
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      send("pointerup", 46, 45, 16);
+      send("pointertap", 46, 45, 16);
+      expect(selection()).toEqual([1]);
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45, 100, true);
+      send("pointerup", 45, 45, 116, true);
+      send("pointertap", 45, 45, 116, true);
+      expect(selection()).toEqual(["b"]);
+      expect(onGroupCommit).not.toHaveBeenCalled();
+    });
+
+    it("reports nothing on a click when the host already selected that member alone", () => {
+      const { layer, send, selection } = setup();
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      // The host narrows the selection itself before the release reaches the renderer.
+      layer.setSelectedDetection({
+        detectionId: 1,
+        target: DetectionPickTarget.Label,
+      });
+      const before = layer.getState().selectedPicks;
+      send("pointerup", 46, 45, 16);
+      send("pointertap", 46, 45, 16);
+      expect(selection()).toEqual([1]);
+      // No new selection, so no selection callback either.
+      expect(layer.getState().selectedPicks).toBe(before);
+    });
+
+    it("keeps a selection the host made during a member's click", () => {
+      const { layer, send, selection } = setup();
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      layer.setSelectedDetection({ detectionIds: [1, "b", "locked"] });
+      send("pointerup", 46, 45, 16);
+      send("pointertap", 46, 45, 16);
+      expect(selection()).toEqual([1, "b", "locked"]);
+    });
+
+    it("moves a group whose other members are locked as a group", () => {
+      const { layer, onCommit, onGroupCommit, send, selection } = setup();
+      layer.setSelectedDetection({ detectionIds: [1, "locked"] });
+      send("pointerdown", 45, 45);
+      send("globalpointermove", 55, 45, 16);
+      send("pointerup", 55, 45, 32);
+      expect(onGroupCommit).toHaveBeenCalledExactlyOnceWith([
+        { detection: moved(first, 10), previous: first },
+      ]);
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(selection()).toEqual([1, "locked"]);
+      expect(locked.locked).toBe(true);
+    });
+
+    it("starts a new annotation on a member with a creation tool", () => {
+      const { editingEngine, layer, onGroupCommit, send, selection } = setup({
+        tool: true,
+      });
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 125, 45);
+      expect(editingEngine.getState().kind).toBe(
+        AnnotationGestureStateKind.Creating,
+      );
+      send("globalpointermove", 145, 65, 16);
+      send("pointerup", 145, 65, 400);
+      expect(onGroupCommit).not.toHaveBeenCalled();
+      expect(selection()).toEqual([1, "b"]);
+    });
+
+    it("moves only the pressed member when another detection shares its id as a string", () => {
+      const detections = [
+        ...groupFrame.detections.slice(0, 2),
+        { ...locked, id: "1" },
+      ];
+      const { layer, onCommit, onGroupCommit, send, selection } = setup({
+        detections,
+      });
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      expect(selection()).toEqual([1]);
+      send("globalpointermove", 55, 45, 16);
+      send("pointerup", 55, 45, 32);
+      expect(onGroupCommit).not.toHaveBeenCalled();
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(moved(first, 10), first);
+    });
+
+    it("moves only the pressed member when a member has no id", () => {
+      const anonymous = { ...second, id: undefined };
+      const { onCommit, onGroupCommit, send, selection } = setup({
+        detections: [first, anonymous],
+      });
+      send("pointerdown", 45, 45);
+      send("pointerup", 45, 45, 16);
+      send("pointertap", 45, 45, 16);
+      send("pointerdown", 125, 45, 100, true);
+      send("pointerup", 125, 45, 116, true);
+      send("pointertap", 125, 45, 116, true);
+      expect(selection()).toEqual([1, undefined]);
+      send("pointerdown", 45, 45, 200);
+      expect(selection()).toEqual([1]);
+      send("globalpointermove", 55, 45, 216);
+      send("pointerup", 55, 45, 232);
+      expect(onGroupCommit).not.toHaveBeenCalled();
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(moved(first, 10), first);
+    });
+
+    it("selects the pressed member at the press for a host without group commits", () => {
+      const { layer, onCommit, send, selection } = setup({ group: false });
+      layer.setSelectedDetection({ detectionIds: [1, "b"] });
+      send("pointerdown", 45, 45);
+      expect(selection()).toEqual([1]);
+      send("globalpointermove", 55, 45, 16);
+      send("pointerup", 55, 45, 32);
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(moved(first, 10), first);
+    });
+  });
 });
 
 class FakeRectangle {

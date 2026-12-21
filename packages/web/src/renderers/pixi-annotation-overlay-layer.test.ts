@@ -1414,6 +1414,34 @@ describe("Pixi annotation overlay presentation", () => {
       expect(hidden.graphics.circle).toHaveBeenCalledTimes(6);
     });
 
+    it("hides the handles of every member of a group move from the press", () => {
+      const hidden = overlay(true);
+      const shown = overlay(false);
+      const still = {
+        id: "still",
+        rect: { height: 20, width: 20, x: 150, y: 50 },
+      };
+      const moved = { ...box, rect: { ...box.rect, x: 90 } };
+      // The triangle is pressed and the box goes with it; "still" does not move.
+      for (const [preview, companion] of [
+        [null, box],
+        [triangle, moved],
+      ]) {
+        state = {
+          activeDetectionId: "poly-1",
+          activeHandleId: null,
+          groupPreviews: [companion],
+          kind: AnnotationGestureStateKind.Moving,
+          preview,
+        };
+        const bounds = hidden.draw([triangle, box, still]);
+        // Only the eight handles of the box that stays.
+        expect(hidden.graphics.circle).toHaveBeenCalledTimes(8);
+        expect(shown.draw([triangle, box, still])).toEqual(bounds);
+        expect(shown.graphics.circle).toHaveBeenCalledTimes(22);
+      }
+    });
+
     it("hides a pressed body's handles at once and a handle's on its first move", () => {
       const hidden = overlay(true);
       const shown = overlay(false);

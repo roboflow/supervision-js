@@ -301,6 +301,7 @@ export {
   type AnnotationEditingState,
   type AnnotationGuideContext,
   type AnnotationGuideExtent,
+  type AnnotationGroupCommit,
   type AnnotationHandleDefinition,
   type AnnotationHandleOptions,
   type AnnotationModifierKeys,

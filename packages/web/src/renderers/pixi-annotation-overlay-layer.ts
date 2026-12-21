@@ -9,6 +9,7 @@ import {
   resolveStyleValue,
   type AnnotationEditingEngine,
   type AnnotationEditingPreviewStyleContext,
+  type AnnotationEditingState,
   type AnnotationGuideContext,
   type AnnotationGuideExtent,
   type AnnotationOverlayStyle,
@@ -214,25 +215,66 @@ function drawEditingPreview(
   const state = engine?.getState();
   const detection = state?.preview;
   if (!detection) return;
-  const { frame, viewportScale } = context;
-  const sourceIndex =
-    state.activeDetectionId === null
+  const { frame } = context;
+  const indexOf = (id: string | number | null | undefined) =>
+    id === null || id === undefined
       ? -1
-      : (frame?.detections.findIndex(
-          ({ id }) => id === state.activeDetectionId,
-        ) ?? -1);
-  const detectionIndex =
-    sourceIndex < 0 ? (frame?.detections.length ?? 0) : sourceIndex;
+      : (frame?.detections.findIndex((source) => source.id === id) ?? -1);
+  // Each moving detection takes its source's place in the frame.
+  const previews = new Map<number, Detection>();
+  for (const companion of state.groupPreviews ?? []) {
+    const index = indexOf(companion.id);
+    if (index >= 0) previews.set(index, companion);
+  }
+  const sourceIndex = indexOf(state.activeDetectionId);
+  if (sourceIndex >= 0) previews.set(sourceIndex, detection);
+  const detections =
+    frame?.detections.map((source, index) => previews.get(index) ?? source) ??
+    [];
   const previewFrame: DetectionFrame = {
     ...frame,
-    detections:
-      sourceIndex < 0
-        ? [...(frame?.detections ?? []), detection]
-        : frame!.detections.map((source, index) =>
-            index === sourceIndex ? detection : source,
-          ),
+    detections: sourceIndex < 0 ? [...detections, detection] : detections,
     mediaTime: frame?.mediaTime ?? 0,
   };
+  // Companions first, so the pressed detection draws on top of them.
+  for (const [index, companion] of previews)
+    if (index !== sourceIndex)
+      drawPreviewDetection(
+        graphics,
+        state,
+        companion,
+        index,
+        previewFrame,
+        context,
+        style,
+        keypointStyle,
+        shapeStyle,
+      );
+  return drawPreviewDetection(
+    graphics,
+    state,
+    detection,
+    sourceIndex < 0 ? detections.length : sourceIndex,
+    previewFrame,
+    context,
+    style,
+    keypointStyle,
+    shapeStyle,
+  );
+}
+
+function drawPreviewDetection(
+  graphics: PixiGraphics,
+  state: AnnotationEditingState,
+  detection: Detection,
+  detectionIndex: number,
+  previewFrame: DetectionFrame,
+  context: Parameters<PixiAnnotationOverlayLayer["draw"]>[0],
+  style: ResolvedAnnotationOverlayStyle,
+  keypointStyle: KeypointStyle | null,
+  shapeStyle: ShapeStyle | null,
+): PixiRenderedEditingBox | undefined {
+  const { viewportScale } = context;
   const previewVisibility = resolveAnnotationStyleState(
     detection,
     context.visibility,
@@ -633,8 +675,10 @@ function drawSelectionHandles(
       (state.kind === AnnotationGestureStateKind.Moving ||
         state.kind === AnnotationGestureStateKind.Resizing ||
         state.kind === AnnotationGestureStateKind.Rotating) &&
-      state.activeDetectionId === detection.id
-        ? state.preview
+      detection.id !== undefined
+        ? state.activeDetectionId === detection.id
+          ? state.preview
+          : (state.groupPreviews?.find(({ id }) => id === detection.id) ?? null)
         : null;
     const source = preview ?? detection;
     const handles =
@@ -646,7 +690,8 @@ function drawSelectionHandles(
     // its first move, so a click on a vertex or side never blinks them.
     const moving =
       state?.kind === AnnotationGestureStateKind.Moving &&
-      state.activeDetectionId === detection.id;
+      (state.activeDetectionId === detection.id ||
+        state.groupPreviews?.some(({ id }) => id === detection.id) === true);
     const hidden =
       (moving || preview !== null) &&
       style.selectionHandle.hideWhileDragging === true &&

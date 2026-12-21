@@ -57,6 +57,8 @@ type ActiveGesture =
   | {
       kind: "move";
       detection: Detection;
+      /** The rest of a group move, moving by the same pointer delta; null for one detection. */
+      companions: readonly Detection[] | null;
       start: AnnotationPointerInput;
       current: AnnotationPointerInput;
       moved: boolean;
@@ -122,7 +124,7 @@ export function createAnnotationEditingEngine(
       if (tool) {
         beginCreation(input);
       } else if (pick && !pick.detection.locked && !pick.detection.mask) {
-        beginMove(pick, input);
+        startMove(pick, input);
       }
     },
     pointerMove(input) {
@@ -137,11 +139,20 @@ export function createAnnotationEditingEngine(
             gesture.moved || exceedsMoveThreshold(gesture.start, input);
           const active = (gesture = { ...gesture, current: input, moved });
           if (moved) {
-            const { preview, dx, dy } = resolveMovePreview(active, input);
-            setPreview(preview, active, null);
+            const [pressed, ...companions] = resolveMoves(active, input);
+            setPreview(
+              pressed!.preview,
+              active,
+              null,
+              undefined,
+              active.companions && companions.map(({ preview }) => preview),
+            );
             const nextState = state;
-            const id = active.detection.id;
-            if (gesture === active && id !== undefined) {
+            // Companions first: the pressed detection's translation ends the sample.
+            for (const { preview, dx, dy } of [...companions, pressed!]) {
+              const id = preview.id;
+              if (gesture !== active || state !== nextState) break;
+              if (id === undefined) continue;
               options.onFastTranslate?.(id, dx, dy);
               for (const listener of fastTranslateListeners) {
                 if (state !== nextState) break;
@@ -257,9 +268,22 @@ export function createAnnotationEditingEngine(
         else notifyStateChange(next);
         return;
       }
+      if (active.kind === "move" && active.companions) {
+        const previous = [active.detection, ...active.companions];
+        const commits = resolveMoves(active, input).map(
+          ({ preview }, index) => ({
+            detection: preview,
+            previous: previous[index]!,
+          }),
+        );
+        if (state !== next) return;
+        options.onGroupCommit?.(commits);
+        publishPreview(next);
+        return;
+      }
       const preview =
         active.kind === "move"
-          ? resolveMovePreview(active, input).preview
+          ? resolveMoves(active, input)[0]!.preview
           : resolveHandleDrag(active, input).detection;
       if (state === next) commit(preview, active.detection, next);
     },
@@ -333,6 +357,24 @@ export function createAnnotationEditingEngine(
           preview: null,
         },
         input.pointerId,
+      );
+    },
+    beginMove(pick, input, companions) {
+      if (isOtherPointer(input)) return;
+      if (input.button !== undefined && input.button !== 0) return;
+      if (pick.detection.locked || pick.detection.mask) return;
+      // Only a host that commits a group in one edit moves one.
+      startMove(
+        pick,
+        input,
+        companions && options.onGroupCommit
+          ? companions.filter(
+              (detection) =>
+                detection !== pick.detection &&
+                !detection.locked &&
+                !detection.mask,
+            )
+          : null,
       );
     },
     deleteVertex(detection, vertexIndex) {
@@ -450,8 +492,13 @@ export function createAnnotationEditingEngine(
     );
   }
 
-  function beginMove(pick: DetectionPickResult, input: AnnotationPointerInput) {
+  function startMove(
+    pick: DetectionPickResult,
+    input: AnnotationPointerInput,
+    companions: readonly Detection[] | null = null,
+  ) {
     gesture = {
+      companions,
       current: input,
       detection: pick.detection,
       kind: "move",
@@ -466,6 +513,7 @@ export function createAnnotationEditingEngine(
         kind: AnnotationGestureStateKind.Moving,
         pointerId: input.pointerId ?? null,
         preview: null,
+        ...(companions ? { groupPreviews: companions } : {}),
       },
       input.pointerId,
     );
@@ -578,14 +626,31 @@ export function createAnnotationEditingEngine(
     return null;
   }
 
-  function resolveMovePreview(
+  /**
+   * The pressed detection's move, then each companion's: the pointer's delta,
+   * bounded by the media for each detection on its own.
+   */
+  function resolveMoves(
     active: Extract<ActiveGesture, { kind: "move" }>,
     input: AnnotationPointerInput,
   ) {
-    let dx = input.point.x - active.start.point.x;
-    let dy = input.point.y - active.start.point.y;
-    let rect = active.detection.rect;
+    const dx = input.point.x - active.start.point.x;
+    const dy = input.point.y - active.start.point.y;
     const dimensions = input.mediaDimensions ?? active.start.mediaDimensions;
+    return [active.detection, ...(active.companions ?? [])].map((detection) =>
+      resolveMove(detection, dx, dy, dimensions),
+    );
+  }
+
+  function resolveMove(
+    detection: Detection,
+    pointerDx: number,
+    pointerDy: number,
+    dimensions: AnnotationPointerInput["mediaDimensions"],
+  ) {
+    let dx = pointerDx;
+    let dy = pointerDy;
+    let rect = detection.rect;
     if (rect && dimensions) {
       const width = Math.min(rect.width, dimensions.width);
       const height = Math.min(rect.height, dimensions.height);
@@ -601,7 +666,7 @@ export function createAnnotationEditingEngine(
       dy = y - rect.y;
       rect = { ...rect, x, y, width, height };
     }
-    const preview = offsetDetection(active.detection, dx, dy);
+    const preview = offsetDetection(detection, dx, dy);
     return {
       preview: rect && dimensions ? { ...preview, rect } : preview,
       dx,
@@ -673,6 +738,7 @@ export function createAnnotationEditingEngine(
     active: ActiveGesture,
     activePoint: Point | null,
     pointerToCapture?: number,
+    groupPreviews?: readonly Detection[] | null,
   ) {
     if (gesture !== active) return;
     const next = installState({
@@ -685,6 +751,7 @@ export function createAnnotationEditingEngine(
           : state.kind,
       pointerId: activePress()?.pointerId ?? null,
       preview,
+      ...(groupPreviews ? { groupPreviews } : {}),
     });
     capture(pointerToCapture);
     publishPreview(next);

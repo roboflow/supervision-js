@@ -12,6 +12,7 @@ import {
   BasePolygonStyle,
   BoxShape,
   DetectionMaskEncoding,
+  DetectionPickTarget,
   createAnnotationEditingEngine,
   createOrientedBoxGeometry,
   getOrientedRectangleGeometry,
@@ -21,6 +22,7 @@ import {
   type AnnotationEditingState,
   type Detection,
   type EllipseStyle,
+  type LabelStyle,
   type Point,
   type Rect,
 } from "supervision-js-core";
@@ -1211,6 +1213,232 @@ describe("editing gestures in the Pixi media scene", () => {
 
     renderer.destroy();
   });
+
+  it("hides every detection of a group move, draws each preview, and presents once per pointer sample", async () => {
+    resetMocks();
+    const { createStaticImageMediaSource } =
+      await import("#media/static-image-media-source");
+    const first: Detection = {
+      id: "first",
+      rect: { x: 100, y: 100, width: 40, height: 40 },
+    };
+    const second: Detection = {
+      id: "second",
+      rect: { x: 200, y: 100, width: 40, height: 40 },
+    };
+    const still: Detection = {
+      id: "still",
+      rect: { x: 300, y: 100, width: 40, height: 40 },
+    };
+    const engine = createAnnotationEditingEngine({ onGroupCommit: vi.fn() });
+    const renderer = await createRenderer(false, false, {
+      boxStyle: new BaseBoxStyle({
+        shape: BoxShape.Rect,
+        stroke: { alpha: 1, color: 0x00ff66, width: 2 },
+      }),
+      detectionFrames: [
+        { detections: [first, second, still], frameIndex: 0, mediaTime: 0 },
+      ],
+      editingEngine: engine,
+      source: createStaticImageMediaSource({
+        draw: vi.fn(),
+        height: 720,
+        width: 1280,
+      }),
+      src: undefined,
+    });
+    await vi.waitFor(() => {
+      expect(renderer.getState().activeDetectionCount).toBe(3);
+    });
+    const boxOf = ({ rect }: Detection) =>
+      pixiMock.graphicsInstances.find((graphics) =>
+        graphics.rect.mock.calls.some(
+          ([x, y]) => x === rect!.x - rect!.width / 2 && y === rect!.y - 20,
+        ),
+      )!;
+    const pick = (detection: Detection) => ({
+      detection,
+      detectionIndex: 0,
+      frame: { detections: [first, second, still], mediaTime: 0 },
+      mediaTime: 0,
+      point: { x: detection.rect!.x, y: detection.rect!.y },
+      target: DetectionPickTarget.Box,
+    });
+    const drag = (companions?: Detection[]) => {
+      engine.beginMove!(
+        pick(first),
+        { point: { x: 100, y: 100 }, timestamp: 0 },
+        companions,
+      );
+      engine.pointerMove({ point: { x: 110, y: 100 }, timestamp: 16 });
+      const renders = renderer.getRenderCount()!;
+      engine.pointerMove({ point: { x: 120, y: 100 }, timestamp: 32 });
+      return renderer.getRenderCount()! - renders;
+    };
+
+    const single = drag();
+    engine.cancel();
+    const group = drag([second]);
+    expect(group).toBe(single);
+    expect(boxOf(first).visible).toBe(false);
+    expect(boxOf(second).visible).toBe(false);
+    expect(boxOf(still).visible).toBe(true);
+
+    // A still scene draws the overlay as it renders the change.
+    const previews = pixiMock.graphicsInstances.flatMap((graphics) =>
+      graphics.roundRect.mock.calls.map(([x, y]) => [x, y]),
+    );
+    expect(previews).toEqual(
+      expect.arrayContaining([
+        [100, 80],
+        [200, 80],
+      ]),
+    );
+
+    engine.cancel();
+    expect(boxOf(first).visible).toBe(true);
+    expect(boxOf(second).visible).toBe(true);
+    renderer.destroy();
+  });
+
+  it("moves each label of a group by its own delta", async () => {
+    resetMocks();
+    const { createStaticImageMediaSource } =
+      await import("#media/static-image-media-source");
+    const first: Detection = {
+      id: "first",
+      rect: { x: 100, y: 100, width: 40, height: 40 },
+    };
+    // Five pixels from the right edge of the 1280 pixel image.
+    const second: Detection = {
+      id: "second",
+      rect: { x: 1255, y: 100, width: 40, height: 40 },
+    };
+    const still: Detection = {
+      id: "still",
+      rect: { x: 600, y: 100, width: 40, height: 40 },
+    };
+    const frame = { detections: [first, second, still], mediaTime: 0 };
+    const pick = (detection: Detection) => ({
+      detection,
+      detectionIndex: frame.detections.indexOf(detection),
+      frame,
+      mediaTime: 0,
+      point: { x: detection.rect!.x, y: detection.rect!.y },
+      target: DetectionPickTarget.Box,
+    });
+    const media = { width: 1280, height: 720 };
+    const engine = createAnnotationEditingEngine({ onGroupCommit: vi.fn() });
+    const renderer = await createRenderer(false, false, {
+      detectionFrames: [{ ...frame, frameIndex: 0 }],
+      editingEngine: engine,
+      labelStyle: {
+        resolve: (detection) => ({
+          rect: detection.rect!,
+          text: String(detection.id),
+        }),
+      } satisfies LabelStyle,
+      source: createStaticImageMediaSource({
+        draw: vi.fn(),
+        ...media,
+      }),
+      src: undefined,
+    });
+    await renderer.refresh();
+    const labelX = (text: string) =>
+      pixiMock.textInstances.find((label) => label.text === text)!.x;
+    expect([labelX("first"), labelX("second")]).toEqual([80, 1235]);
+
+    engine.beginMove!(
+      pick(first),
+      { mediaDimensions: media, point: { x: 100, y: 100 }, timestamp: 0 },
+      [second],
+    );
+    engine.pointerMove({ point: { x: 120, y: 100 }, timestamp: 16 });
+    expect([labelX("first"), labelX("second")]).toEqual([100, 1240]);
+
+    engine.cancel();
+    expect([labelX("first"), labelX("second")]).toEqual([80, 1235]);
+    renderer.destroy();
+  });
+
+  it.each(["commit", "cancel"])(
+    "settles a group's heatmaps when the %s starts the next press on a member",
+    async (ending) => {
+      resetMocks();
+      const { annotationRenderers } = await import("supervision-js-core");
+      domMock.getContext.mockReturnValue({
+        createImageData: (width: number, height: number) => ({
+          data: new Uint8ClampedArray(4 * width * height),
+        }),
+        drawImage: vi.fn(),
+        putImageData: vi.fn(),
+      });
+      const [first, second, still] = [100, 200, 300].map((x, index) => {
+        const rect = { x, y: 100, width: 40, height: 40 };
+        return {
+          id: ["A", "B", "C"][index],
+          rect,
+          heatmap: { bounds: rect, width: 1, height: 1, values: [0.8] },
+        } as Detection;
+      });
+      const frame = {
+        detections: [first!, second!, still!],
+        frameIndex: 0,
+        mediaTime: 0,
+      };
+      // The host presses B again before the group's move reports idle.
+      const pressSecond = () =>
+        engine.pointerDown(
+          { point: { x: 200, y: 100 }, pointerId: 2, timestamp: 50 },
+          {
+            detection: second!,
+            detectionIndex: 1,
+            frame,
+            mediaTime: 0,
+            point: { x: 200, y: 100 },
+            target: DetectionPickTarget.Box,
+          },
+        );
+      const engine = createAnnotationEditingEngine({
+        onCancel: pressSecond,
+        onGroupCommit: pressSecond,
+      });
+      const renderer = await createRenderer(false, false, {
+        detectionFrames: [frame],
+        editingEngine: engine,
+        interaction: { mode: MediaInteractionMode.Always, multiSelect: true },
+        renderers: [annotationRenderers.heatmap(), annotationRenderers.box()],
+      });
+      await renderer.refresh();
+      flushPixiTicker(0);
+      renderer.setSelectedDetection({ detectionIds: ["A", "B"] });
+      const heatmaps = () =>
+        pixiMock.spriteInstances
+          .filter(
+            (sprite) =>
+              sprite.width === 40 &&
+              !(sprite as { destroy?: ReturnType<typeof vi.fn> }).destroy?.mock
+                .calls.length,
+          )
+          .map((sprite) => (sprite as unknown as { x: number }).x);
+
+      sendInteractionPointer("pointerdown", 1, { x: 100, y: 100 }, 0, 1);
+      sendInteractionPointer("globalpointermove", 1, { x: 120, y: 100 }, 10, 1);
+      flushPixiTicker(1);
+      expect(heatmaps()).toEqual([100, 200, 280]);
+
+      if (ending === "cancel") engine.cancel();
+      else sendInteractionPointer("pointerup", 1, { x: 120, y: 100 }, 30, 0);
+      flushPixiTicker(3);
+      expect(engine.getState()).toMatchObject({
+        activeDetectionId: "B",
+        preview: null,
+      });
+      expect(heatmaps()).toEqual([80, 180, 280]);
+      renderer.destroy();
+    },
+  );
 });
 
 function sendInteractionPointer(
