@@ -3550,6 +3550,35 @@ describe("pixi interaction layer", () => {
       expect(second.selection()).toEqual([]);
     });
 
+    it.each([
+      ["the same frame", false],
+      ["the frame sent again during the press", true],
+    ])(
+      "removes only the clicked box of two that share an id, on %s",
+      (_, again) => {
+        const twins = [
+          box,
+          { ...box, rect: { ...box.rect, x: 20, width: 16 } },
+        ];
+        const { layer, send, show } = setup(twins);
+        const indexes = () =>
+          layer.getState().selectedPicks.map((pick) => pick.detectionIndex);
+        layer.setSelectedDetection({ detectionIndex: 0 });
+        // The second twin's body, then its own south-east corner.
+        send("pointerdown", 1, 20, 40);
+        send("pointerup", 1, 20, 40);
+        send("pointertap", 1, 20, 40);
+        expect(indexes()).toEqual([0, 1]);
+
+        send("pointerdown", 1, 28, 50);
+        if (again)
+          show({ ...frame, detections: twins.map((twin) => ({ ...twin })) });
+        send("pointerup", 1, 28, 50);
+        send("pointertap", 1, 28, 50);
+        expect(indexes()).toEqual([0]);
+      },
+    );
+
     it("adds an unselected detection lying under the handle", () => {
       const under = {
         id: "under",

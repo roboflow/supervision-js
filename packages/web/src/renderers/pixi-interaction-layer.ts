@@ -694,9 +694,15 @@ export function createPixiInteractionLayer(options: {
         before.preview === null
       ) {
         if (click.kind === "deselect") {
+          // Compared by index in the candidate's own frame, so another
+          // selected detection that shares the id stays.
           const kept = selectedPicks.filter(
             (candidate) =>
-              !haveSameDetectionPickIdentities([candidate], [click.pick]),
+              candidate.detectionIndex !==
+              (candidate.frame === click.pick.frame
+                ? click.pick
+                : followDetectionPickAcrossFrames(click.pick, candidate.frame)
+              )?.detectionIndex,
           );
           if (kept.length !== selectedPicks.length) setSelectedPicks(kept);
         } else {
