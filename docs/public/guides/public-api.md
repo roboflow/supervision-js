@@ -398,7 +398,9 @@ segments to and from the pointer from `draftCursorStroke` and
 A selected polygon or polyline takes its vertex handles from
 `selectionHandle.vertexFill`, `vertexStroke` and `vertexShape`, which default
 to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle
-`fill` and `stroke`.
+`fill` and `stroke`. The prompt points of a `previewOverlay` are discs of 5
+screen pixels from center to edge; `externalPreview.pointShape: "square"` and
+`pointRadius` draw them as squares or at another size.
 
 `AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
 By default it spans the media while the engine has a creation tool. Set

@@ -460,6 +460,16 @@ export interface AnnotationOverlayStyle {
     readonly positivePointFill?: BoxFillStyle;
     readonly negativePointFill?: BoxFillStyle;
     readonly pointStroke?: BoxStrokeStyle;
+    /**
+     * Shape of the prompt points. `"circle"`, the default, draws a disc;
+     * `"square"` draws a square as wide as that disc.
+     */
+    readonly pointShape?: "circle" | "square";
+    /**
+     * Half the width of a prompt point, in screen pixels at any zoom.
+     * Defaults to 5.
+     */
+    readonly pointRadius?: number;
   };
   readonly loading?: {
     readonly stroke?: BoxStrokeStyle;

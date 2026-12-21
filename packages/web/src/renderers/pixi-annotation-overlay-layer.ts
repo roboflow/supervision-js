@@ -872,14 +872,20 @@ function drawExternalPreview(
     );
   }
   for (const point of preview.points ?? []) {
-    const radius = resolveScreenLength(5, viewportScale);
-    graphics
-      .circle(point.x, point.y, radius)
-      .fill(
-        point.positive
-          ? style.externalPreview.positivePointFill
-          : style.externalPreview.negativePointFill,
-      );
+    const radius = resolveScreenLength(
+      style.externalPreview.pointRadius ?? DEFAULT_PREVIEW_POINT_RADIUS,
+      viewportScale,
+    );
+    drawHandleShape(
+      graphics,
+      style.externalPreview.pointShape ?? "circle",
+      point,
+      radius,
+    ).fill(
+      point.positive
+        ? style.externalPreview.positivePointFill
+        : style.externalPreview.negativePointFill,
+    );
     graphics.stroke(
       resolvePixiStroke(style.externalPreview.pointStroke, viewportScale),
     );
@@ -984,9 +990,14 @@ interface ResolvedAnnotationOverlayStyle {
     readonly positivePointFill: BoxFillStyle;
     readonly negativePointFill: BoxFillStyle;
     readonly pointStroke: BoxStrokeStyle;
+    readonly pointShape?: "circle" | "square";
+    readonly pointRadius?: number;
   };
   readonly loading: { readonly stroke: BoxStrokeStyle };
 }
+
+/** Screen pixels from a prompt point's center to its edge. */
+const DEFAULT_PREVIEW_POINT_RADIUS = 5;
 
 const DEFAULT_ANNOTATION_OVERLAY_STYLE: ResolvedAnnotationOverlayStyle = {
   editingPreview: {
