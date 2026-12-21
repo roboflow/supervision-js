@@ -660,9 +660,15 @@ export function createPixiInteractionLayer(options: {
         before.preview === null
       ) {
         if (toggle.selected) {
+          // Compared by index in the candidate's own frame, so another
+          // selected detection that shares the id stays.
           const kept = selectedPicks.filter(
             (candidate) =>
-              !haveSameDetectionPickIdentities([candidate], [toggle.pick]),
+              candidate.detectionIndex !==
+              (candidate.frame === toggle.pick.frame
+                ? toggle.pick
+                : followDetectionPickAcrossFrames(toggle.pick, candidate.frame)
+              )?.detectionIndex,
           );
           if (kept.length !== selectedPicks.length) setSelectedPicks(kept);
         } else {

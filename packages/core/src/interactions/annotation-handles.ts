@@ -546,7 +546,8 @@ function resizeRect(
  * Moves the edges `handle` names to `point` and their opposite edges by as
  * much the other way, so the box keeps its center. Every edge is then bounded
  * by the media on its own: a box grown past an edge is cut there. The box
- * keeps `minimumSize`, and a drag across the center gives the same box.
+ * keeps `minimumSize`, and a drag across the center gives the same box. A box
+ * wholly outside the media comes back inside it at that size.
  */
 function resizeRectFromCenter(
   rect: Rect,
@@ -565,8 +566,15 @@ function resizeRectFromCenter(
   ) => {
     const bound = (value: number) =>
       extent === undefined ? value : Math.max(0, Math.min(value, extent));
-    const from = bound(center - size / 2);
-    const to = bound(center + size / 2);
+    let from = bound(center - size / 2);
+    let to = bound(center + size / 2);
+    // A box wholly outside the media has nothing to keep on this axis: it gets
+    // the minimum size, at the media's edge nearest to it.
+    if (extent !== undefined && size > 0 && to <= from) {
+      const kept = Math.min(minimumSize, extent);
+      from = Math.min(from, extent - kept);
+      to = from + kept;
+    }
     // Along a side, the handle is the side's point nearest the pointer.
     const unchanged = {
       from,

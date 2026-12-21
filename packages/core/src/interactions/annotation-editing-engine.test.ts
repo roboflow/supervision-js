@@ -1250,6 +1250,42 @@ describe("annotation editing engine", () => {
     );
   });
 
+  it.each([
+    ["left of it", [-30, 40], "e", [-28, 40], [2.5, 40, 5, 20]],
+    ["right of it", [130, 40], "w", [128, 40], [97.5, 40, 5, 20]],
+    ["above it", [50, -30], "s", [50, -28], [50, 2.5, 20, 5]],
+    // The axis a side does not drag would be cut away too.
+    ["above it, by a side", [50, -30], "e", [70, -30], [50, 2.5, 40, 5]],
+    // Dragged far enough to reach the media, it is the part inside.
+    ["left of it, into it", [-30, 40], "e", [10, 40], [5, 40, 10, 20]],
+  ] as const)(
+    "brings a box wholly outside the media back at a positive size on a Shift resize: %s",
+    (_, center, id, to, [x, y, width, height]) => {
+      const onCommit = vi.fn();
+      const engine = createAnnotationEditingEngine({ onCommit });
+      const detection = {
+        id: "box",
+        rect: { x: center[0], y: center[1], width: 20, height: 20 },
+      };
+      const handle = engine
+        .getHandles(detection)
+        .find((candidate) => candidate.id === id)!;
+      engine.beginHandleDrag(detection, handle, {
+        point: handle.point,
+        timestamp: 0,
+        shiftKey: true,
+        mediaDimensions: { width: 100, height: 80 },
+      });
+      const point = { x: to[0], y: to[1] };
+      engine.pointerMove({ point, timestamp: 8 });
+      engine.pointerUp({ point, timestamp: 16 });
+      expect(onCommit).toHaveBeenLastCalledWith(
+        { ...detection, rect: { x, y, width, height } },
+        detection,
+      );
+    },
+  );
+
   it("resizes a box about its center while Shift was held at the press", () => {
     const onCommit = vi.fn();
     const engine = createAnnotationEditingEngine({ onCommit });
