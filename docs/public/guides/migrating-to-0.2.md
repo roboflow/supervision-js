@@ -8,7 +8,8 @@ summary: Update playback gates, playback feedback, and interaction highlights fr
 
 Apply these playback and interaction changes when upgrading from `0.1.7`.
 For the current release and its additional editing changes, also follow
-[Migrating to 0.3](migrating-to-0.3.md).
+[Migrating to 0.3](migrating-to-0.3.md) and
+[Migrating to 0.4](migrating-to-0.4.md).
 
 The engine remains a subpath of `supervision`; do not add a separate engine or
 core package dependency.
