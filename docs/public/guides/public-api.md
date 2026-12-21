@@ -398,9 +398,21 @@ segments to and from the pointer from `draftCursorStroke` and
 A selected polygon or polyline takes its vertex handles from
 `selectionHandle.vertexFill`, `vertexStroke` and `vertexShape`, which default
 to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle
-`fill` and `stroke`. The prompt points of a `previewOverlay` are discs of 5
-screen pixels from center to edge; `externalPreview.pointShape: "square"` and
-`pointRadius` draw them as squares or at another size.
+`fill` and `stroke`. A selected box or oriented box takes its resize handles
+from `selectionHandle.resizeFill`, `resizeStroke` and `resizeShape`, which
+default the same way. `selectionHandle.sideAlpha` fades the handle of a box
+side that resizes along its whole length; at 0 the side shows no handle and
+still resizes from anywhere along it. `selectionHandle.centerMark`, a stroke,
+draws a small crosshair at a selected box's center.
+`selectionHandle.hideWhileDragging: true` stops drawing the handles of the
+annotation being moved, resized, reshaped or rotated until release: from the
+press for a whole-annotation move, and from the first pointer move that
+produces a preview for a handle. A keypoint drag keeps them, and so do the
+other selected annotations.
+
+The prompt points of a `previewOverlay` are discs of 5 screen pixels from
+center to edge; `externalPreview.pointShape: "square"` and `pointRadius` draw
+them as squares or at another size.
 
 `AnnotationOverlayStyle.guide` draws a dashed crosshair through the pointer.
 By default it spans the media while the engine has a creation tool. Set
