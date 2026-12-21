@@ -1099,6 +1099,47 @@ describe("Pixi annotation overlay presentation", () => {
     });
   });
 
+  it("draws prompt points as squares of the radius it is given", () => {
+    const graphics = createGraphicsMock();
+    const draw = (externalPreview?: {
+      pointShape?: "circle" | "square";
+      pointRadius?: number;
+    }) => {
+      const layer = createPixiAnnotationOverlayLayer(undefined, {
+        externalPreview,
+      });
+      layer.attachGraphics(graphics as never);
+      layer.draw({
+        frame: undefined,
+        marquee: null,
+        mediaHeight: 100,
+        mediaWidth: 100,
+        now: 0,
+        pointer: null,
+        previewOverlay: {
+          points: [
+            { positive: true, x: 20, y: 30 },
+            { positive: false, x: 50, y: 60 },
+          ],
+        },
+        selectedDetectionIds: [],
+        viewportScale: 2,
+      });
+    };
+
+    // A 3 px radius at 2x zoom is a 3 media px square around each point.
+    draw({ pointRadius: 3, pointShape: "square" });
+    expect(graphics.rect).toHaveBeenCalledWith(18.5, 28.5, 3, 3);
+    expect(graphics.rect).toHaveBeenCalledWith(48.5, 58.5, 3, 3);
+    expect(graphics.circle).not.toHaveBeenCalled();
+
+    // The default keeps a 5 px disc.
+    vi.clearAllMocks();
+    draw();
+    expect(graphics.circle).toHaveBeenCalledWith(20, 30, 2.5);
+    expect(graphics.rect).not.toHaveBeenCalled();
+  });
+
   describe("pointer guides", () => {
     const solid = {
       shadowStroke: { alpha: 0.5, color: 0x000000, width: 3 },
