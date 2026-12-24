@@ -6,6 +6,7 @@ import {
   type AnnotationEditingEngineOptions,
   type AnnotationEditingState,
   type AnnotationHandleDefinition,
+  type AnnotationHandleOptions,
   type AnnotationPointerInput,
   type ConfiguredAnnotationEditingEngine,
 } from "#types/editing";
@@ -88,11 +89,7 @@ export function createAnnotationEditingEngine(
   return {
     getState: () => state,
     getHandles: (detection, viewportScale = scale()) =>
-      getAnnotationHandles(
-        detection,
-        viewportScale,
-        tool ? { ...options, vertexInsertion: "midpoint" } : options,
-      ),
+      getAnnotationHandles(detection, viewportScale, handleOptions()),
     setModifiers(modifiers) {
       if (
         gesture?.kind !== "resize" ||
@@ -605,6 +602,22 @@ export function createAnnotationEditingEngine(
    * so its click places no point and deletes the vertex with a tool set too.
    * An edge click inserts only without one, where the edge takes the press.
    */
+  /**
+   * The handle options in force. With a creation tool set, an edge takes a
+   * press only at its midpoint, unless the host keeps edge insertion with a
+   * tool. A path being drawn keeps that rule, so its next point is never an
+   * insertion into the selected annotation.
+   */
+  function handleOptions(): AnnotationHandleOptions {
+    if (!tool) return options;
+    if (
+      options.edgeInsertionWithCreationTool === true &&
+      gesture?.kind !== "path"
+    )
+      return options;
+    return { ...options, vertexInsertion: "midpoint" };
+  }
+
   function resolveHandleClick(
     active: Extract<ActiveGesture, { kind: "resize" }>,
     creating: boolean,
@@ -617,7 +630,7 @@ export function createAnnotationEditingEngine(
     )
       return deleteAnnotationVertex(detection, handle.geometryIndex);
     if (
-      !creating &&
+      (!creating || options.edgeInsertionWithCreationTool === true) &&
       handle.kind === AnnotationHandleKind.AddVertex &&
       handle.edgeIndex !== undefined &&
       options.vertexInsertion === "edge"

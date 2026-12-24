@@ -2209,6 +2209,82 @@ describe("annotation editing engine", () => {
     ]);
   });
 
+  it("inserts on an edge click with a creation tool set when the host keeps edge insertion", () => {
+    const square = {
+      id: "square",
+      polygon: {
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+      },
+    };
+    const input = (point: Point, timestamp: number) => ({
+      point,
+      timestamp,
+      pointerId: 1,
+      mediaDimensions: { width: 200, height: 200 },
+    });
+    const click = (
+      engine: ReturnType<typeof createAnnotationEditingEngine>,
+      point: Point,
+      to = point,
+    ) => {
+      const handle = pickAnnotationHandle(engine.getHandles(square), point);
+      if (!handle) return undefined;
+      engine.beginHandleDrag(square, handle, input(point, 0));
+      engine.pointerMove(input(to, 16));
+      engine.pointerUp(input(to, 32));
+      return handle;
+    };
+    const polygonTool = {
+      geometry: AnnotationGeometryKind.Polygon,
+      createDetection: (points: Rect | readonly Point[]) => ({
+        polygon: { points: points as Point[] },
+      }),
+    };
+    const onCommit = vi.fn();
+    const engine = createAnnotationEditingEngine({
+      onCommit,
+      vertexClick: "delete",
+      vertexInsertion: "edge",
+      edgeInsertionWithCreationTool: true,
+    });
+    engine.setCreationTool(polygonTool);
+
+    // A click a quarter of the way along the top edge inserts a vertex there.
+    expect(click(engine, { x: 25, y: 2 })?.id).toBe("add-0");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit.mock.lastCall?.[0].polygon.points).toEqual([
+      { x: 0, y: 0 },
+      { x: 25, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 0, y: 100 },
+    ]);
+    // A drag from an edge inserts a vertex under the pointer.
+    click(engine, { x: 99, y: 25 }, { x: 130, y: 25 });
+    expect(onCommit.mock.lastCall?.[0].polygon.points[2]).toEqual({
+      x: 130,
+      y: 25,
+    });
+    // A vertex click still deletes, and the tool stays set.
+    expect(click(engine, { x: 101, y: 1 })?.id).toBe("vertex-1");
+    expect(onCommit).toHaveBeenCalledTimes(3);
+    expect(engine.hasCreationTool()).toBe(true);
+
+    // While a path is being drawn, the edge band takes no press, so the next
+    // point never inserts into the selected annotation.
+    engine.pointerDown(input({ x: 150, y: 150 }, 100));
+    engine.pointerUp(input({ x: 150, y: 150 }, 110));
+    expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Creating);
+    expect(
+      pickAnnotationHandle(engine.getHandles(square), { x: 25, y: 2 }),
+    ).toBeUndefined();
+  });
+
   it("moves every handle with the first pixel of movement but keeps a whole shape still", () => {
     const onCommit = vi.fn();
     const engine = createAnnotationEditingEngine({ onCommit });
