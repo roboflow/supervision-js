@@ -68,6 +68,48 @@ describe("pixi scene layer slots", () => {
       "label",
     ]);
   });
+
+  it("leaves displays in place when the layer order is unchanged", () => {
+    const scene = new FakeContainer();
+    const mediaSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Media);
+    const labelSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Label);
+    mediaSlot.setDisplay(new FakeDisplay("media") as never);
+    labelSlot.setDisplay(new FakeDisplay("label") as never);
+    syncPixiSceneLayerChildren(scene as never, [mediaSlot, labelSlot]);
+    let removals = 0;
+    const removeChildren = scene.removeChildren.bind(scene);
+    scene.removeChildren = () => {
+      removals += 1;
+      return removeChildren();
+    };
+
+    syncPixiSceneLayerChildren(scene as never, [mediaSlot, labelSlot]);
+    expect(removals).toBe(0);
+
+    const boxSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Box);
+    boxSlot.setDisplay(new FakeDisplay("box") as never);
+    syncPixiSceneLayerChildren(scene as never, [mediaSlot, boxSlot, labelSlot]);
+    expect(removals).toBe(1);
+    expect(scene.children.map((child) => child.name)).toEqual([
+      "media",
+      "box",
+      "label",
+    ]);
+  });
+
+  it("makes a display its own render group when the slot asks for one", () => {
+    const slot = createPixiSceneLayerSlot(PixiSceneLayerKind.Label, undefined, {
+      renderGroup: true,
+    });
+    const display = { isRenderGroup: false };
+    slot.setDisplay(display as never);
+    expect(display.isRenderGroup).toBe(true);
+    const plain = { isRenderGroup: false };
+    createPixiSceneLayerSlot(PixiSceneLayerKind.Media).setDisplay(
+      plain as never,
+    );
+    expect(plain.isRenderGroup).toBe(false);
+  });
 });
 
 class FakeContainer {

@@ -189,6 +189,59 @@ describe("pixi box layer", () => {
       expect(display.position.set).toHaveBeenLastCalledWith(0, 0);
     },
   );
+
+  it("keeps the geometry of retained boxes a new style leaves unchanged or only fades", () => {
+    const retainedFrame: DetectionFrame = {
+      ...frame,
+      detections: frame.detections.map((detection, index) => ({
+        ...detection,
+        confidence: 1,
+        id: `box-${index}`,
+      })),
+    };
+    const fadingStyle = (
+      faded: string | undefined,
+      color = 0xff0000,
+    ): BoxStyle => ({
+      resolve: (detection) => ({
+        rect: detection.rect!,
+        shape: BoxShape.Rect,
+        stroke: { alpha: detection.id === faded ? 0.15 : 1, color, width: 2 },
+      }),
+    });
+    const layer = createPixiBoxLayer({
+      boxStyle: fadingStyle(undefined),
+      retainByIndex: true,
+      Container: FakeContainer as never,
+      detectionTimeline: createTimeline(retainedFrame),
+      Graphics: FakeGraphics as never,
+    });
+    const container = layer.createContainer() as unknown as FakeContainer;
+    layer.drawFrame(0.1);
+    const [first, second] = container.children;
+    expect(first!.clear).toHaveBeenCalledOnce();
+    expect(second!.clear).toHaveBeenCalledOnce();
+
+    // A hover elsewhere fades the second box: no box is drawn again.
+    layer.setBoxStyle(fadingStyle("box-1"));
+    layer.drawFrame(0.1);
+    expect(first!.clear).toHaveBeenCalledOnce();
+    expect(second!.clear).toHaveBeenCalledOnce();
+    expect(first!.alpha).toBe(1);
+    expect(second!.alpha).toBe(0.15);
+
+    // Back to full strength, still without a redraw.
+    layer.setBoxStyle(fadingStyle(undefined));
+    layer.drawFrame(0.1);
+    expect(second!.clear).toHaveBeenCalledOnce();
+    expect(second!.alpha).toBe(1);
+
+    // A new color is new geometry paint: every box is drawn again.
+    layer.setBoxStyle(fadingStyle(undefined, 0x00ff00));
+    layer.drawFrame(0.1);
+    expect(first!.clear).toHaveBeenCalledTimes(2);
+    expect(second!.clear).toHaveBeenCalledTimes(2);
+  });
 });
 
 class FakeContainer {
@@ -209,6 +262,7 @@ class FakeGraphics {
   readonly position = { set: vi.fn() };
   visible = true;
   zIndex = 0;
+  alpha = 1;
 }
 
 function createBoxStyle(color: number): BoxStyle {

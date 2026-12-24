@@ -679,8 +679,11 @@ export function createPixiMaskLayer(options: {
     }
 
     if (orderedUnits) {
-      hideFill();
-      renderOrderedMasks(maskFrame, viewportScale);
+      // The ordered render paints every unit it keeps and destroys the rest.
+      // Hiding them all first would toggle the visibility of every mask on
+      // each draw, and Pixi would rebuild their render instructions each time.
+      hideFill({ keepOrderedUnits: true });
+      if (!renderOrderedMasks(maskFrame, viewportScale)) orderedUnits.hide();
       return;
     }
 
@@ -707,12 +710,13 @@ export function createPixiMaskLayer(options: {
     showRgbaMaskFrame(maskFrame);
   }
 
+  /** Paints the frame's ordered units; false when there was nothing to paint them from. */
   function renderOrderedMasks(
     maskFrame: PreparedMaskFrame,
     viewportScale: number,
-  ) {
+  ): boolean {
     if (!orderedUnits || !activeDetectionFrame || visibleMaskMediaTime === null)
-      return;
+      return false;
     const frame = activeDetectionFrame;
     orderedUnits.render(
       maskFrame.key,
@@ -732,6 +736,7 @@ export function createPixiMaskLayer(options: {
       maskOpacity,
       resolveStrokePixelRatio(),
     );
+    return true;
   }
 
   /** Paints the ordered masks on screen again after their paint changed. */
@@ -1016,14 +1021,14 @@ export function createPixiMaskLayer(options: {
     idMaskRenderer.render(maskFrame, texture, resolveStrokePixelRatio());
   }
 
-  function hideFill() {
+  function hideFill(options: { readonly keepOrderedUnits?: boolean } = {}) {
     if (maskSprite) {
       maskSprite.visible = false;
     }
 
     idMaskRenderer?.hide();
     screenStrokeRenderer?.hide();
-    orderedUnits?.hide();
+    if (!options.keepOrderedUnits) orderedUnits?.hide();
   }
 
   /**

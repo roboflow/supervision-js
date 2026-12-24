@@ -68,6 +68,8 @@ export function createPixiBoxLayer(options: {
   let lastViewportScale = 0;
   let retainedContainer = options.container;
   const retainedEntries = new Map<string, PixiGraphics>();
+  /** What each retained entry last drew, so an unchanged box keeps its geometry. */
+  const retainedSignatures = new Map<string, string>();
   const invalidatedDetections = new Set<string>();
   const renderedRects = new Map<number, Rect>();
   let renderedBoxFrame: PixiRenderedBoxFrame | undefined;
@@ -147,8 +149,23 @@ export function createPixiBoxLayer(options: {
               ? detectionRenderOrder(detectionFrame)[detectionIndex]! * 2
               : (detection.zIndex ?? detectionIndex);
             display.position?.set?.(0, 0);
-            display.clear();
-            drawBoxInstruction(display, instruction, viewportScale);
+            // A hover or selection change resolves every box again, but usually
+            // changes only a few. Rebuilding an unchanged box's geometry would
+            // make Pixi tessellate it and rebuild the render instructions.
+            // A box that only fades, as a hover or selection dims the others,
+            // keeps its geometry and changes the display's alpha, which needs
+            // no new render instructions.
+            const { drawn, alpha } = separateBoxAlpha(instruction);
+            const signature = boxSignature(drawn, viewportScale);
+            if (
+              invalidatedDetections.has(key) ||
+              retainedSignatures.get(key) !== signature
+            ) {
+              display.clear();
+              drawBoxInstruction(display, drawn, viewportScale);
+              retainedSignatures.set(key, signature);
+            }
+            display.alpha = alpha;
             retainRenderedBox(detectionIndex, instruction);
             invalidatedDetections.delete(key);
           } else {
@@ -229,6 +246,37 @@ export function createPixiBoxLayer(options: {
     }
     return display;
   }
+}
+
+/**
+ * A box painted by its stroke alone, or by its fill alone, draws that paint
+ * opaque and returns its alpha for the display. Any other box draws as given.
+ */
+function separateBoxAlpha(instruction: BoxDrawInstruction): {
+  drawn: BoxDrawInstruction;
+  alpha: number;
+} {
+  const fillAlpha = instruction.fill ? (instruction.fill.alpha ?? 1) : 0;
+  const strokeAlpha =
+    instruction.stroke && instruction.stroke.width > 0
+      ? (instruction.stroke.alpha ?? 1)
+      : 0;
+  if (fillAlpha === 0 && strokeAlpha > 0 && strokeAlpha < 1)
+    return {
+      drawn: { ...instruction, stroke: { ...instruction.stroke!, alpha: 1 } },
+      alpha: strokeAlpha,
+    };
+  if (strokeAlpha === 0 && fillAlpha > 0 && fillAlpha < 1)
+    return {
+      drawn: { ...instruction, fill: { ...instruction.fill!, alpha: 1 } },
+      alpha: fillAlpha,
+    };
+  return { drawn: instruction, alpha: 1 };
+}
+
+/** Everything a box draw reads, as one comparable value. */
+function boxSignature(instruction: BoxDrawInstruction, viewportScale: number) {
+  return JSON.stringify([instruction, viewportScale]);
 }
 
 function detectionKey(detection: Detection, detectionIndex: number) {

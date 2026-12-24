@@ -1170,6 +1170,31 @@ describe("pixi mask layer, ordered masks kept while their frame is prepared agai
     expect(masks.onTextureEvicted).toHaveBeenCalledWith(heldIds);
   });
 
+  it("keeps ordered masks shown across redraws, so their render instructions stay", () => {
+    const masks = orderedLayer();
+    const shown = masks.show(twoMasks());
+    const hidden: unknown[] = [];
+    for (const mesh of shown) {
+      let visible = mesh.visible;
+      Object.defineProperty(mesh, "visible", {
+        configurable: true,
+        get: () => visible,
+        set: (value: boolean) => {
+          if (!value) hidden.push(mesh);
+          visible = value;
+        },
+      });
+    }
+
+    // A hover sends a new style and draws the same frame again.
+    masks.layer.setMaskStyle(new BaseMaskStyle());
+    masks.layer.drawFrame(0.1);
+    masks.layer.drawFrame(0.1);
+
+    expect(hidden).toEqual([]);
+    expect(masks.drawn()).toEqual(shown);
+  });
+
   it("lets the id raster go once a held mask moves in the order", () => {
     const masks = orderedLayer();
     masks.show(twoMasks());

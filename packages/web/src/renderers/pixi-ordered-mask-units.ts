@@ -21,6 +21,9 @@ type Unit = {
   readonly mask: DetectionMask;
   entry: PreparedPackedMaskCoverage;
   paint?: PixiIdMaskPaint;
+  /** What the unit was last painted from; an unchanged paint is not sent again. */
+  paintSignature?: string;
+  paintedEntry?: PreparedPackedMaskCoverage;
   frameKey: string;
   /** Where the frame it was last rendered from put it in the drawing order. */
   rank: number;
@@ -179,6 +182,26 @@ export function createPixiOrderedMaskUnits(
     pixelRatio: number,
   ) {
     unit.renderer.mesh.zIndex = rank * 2 + 0.5;
+    // A hover or selection change resolves every mask again, but usually
+    // repaints only a few. Rebuilding and uploading an unchanged unit's palette
+    // uniforms is the bulk of that redraw.
+    const signature = JSON.stringify([
+      instruction.color,
+      instruction.alpha,
+      instruction.stroke ?? null,
+      viewportScale,
+      opacity,
+      pixelRatio,
+    ]);
+    if (
+      unit.renderer.mesh.visible &&
+      unit.paint &&
+      unit.paintedEntry === unit.entry &&
+      unit.paintSignature === signature
+    )
+      return;
+    unit.paintSignature = signature;
+    unit.paintedEntry = unit.entry;
     unit.paint = createPackedMaskPaint(
       unit.entry,
       instruction,
