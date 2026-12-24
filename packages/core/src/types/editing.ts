@@ -97,6 +97,12 @@ export interface AnnotationHandleOptions {
    * `edgeInsertionWithCreationTool` is true.
    */
   readonly vertexInsertion?: "midpoint" | "edge";
+  /**
+   * Width in CSS pixels of the band along each edge that takes the insertion
+   * press with `vertexInsertion: "edge"`, centered on the edge. Defaults to 6,
+   * a box side's width. It stays that wide on screen at any zoom.
+   */
+  readonly edgeHitWidth?: number;
 }
 
 export interface AnnotationRotationContext {

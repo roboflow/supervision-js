@@ -2209,6 +2209,40 @@ describe("annotation editing engine", () => {
     ]);
   });
 
+  it("widens the edge insertion band to the host's edgeHitWidth", () => {
+    const square = {
+      id: "square",
+      polygon: {
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+      },
+    };
+    const at = (
+      options: Parameters<typeof createAnnotationEditingEngine>[0],
+      point: Point,
+      scale = 1,
+    ) =>
+      pickAnnotationHandle(
+        createAnnotationEditingEngine(options).getHandles(square, scale),
+        point,
+      )?.id;
+    // The default band is 6 px: 4.5 px off the edge misses it.
+    expect(at({ vertexInsertion: "edge" }, { x: 25, y: 4.5 })).toBeUndefined();
+    // A 10 px band takes it, and still misses 6 px off.
+    const wide = { vertexInsertion: "edge" as const, edgeHitWidth: 10 };
+    expect(at(wide, { x: 25, y: 4.5 })).toBe("add-0");
+    expect(at(wide, { x: 25, y: 6 })).toBeUndefined();
+    // It is measured on screen: at 200% zoom, 4.5 screen px is 2.25 media px.
+    expect(at(wide, { x: 25, y: 2.25 }, 2)).toBe("add-0");
+    expect(at(wide, { x: 25, y: 3 }, 2)).toBeUndefined();
+    // Midpoint insertion ignores it.
+    expect(at({ edgeHitWidth: 10 }, { x: 25, y: 4.5 })).toBeUndefined();
+  });
+
   it("inserts on an edge click with a creation tool set when the host keeps edge insertion", () => {
     const square = {
       id: "square",
