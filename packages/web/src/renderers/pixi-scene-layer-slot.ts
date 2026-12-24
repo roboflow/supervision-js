@@ -24,9 +24,15 @@ export interface PixiSceneLayerSlot {
   setDisplay(display: PixiContainer | undefined): void;
 }
 
+/**
+ * With `renderGroup`, the slot makes each display it holds a Pixi render group.
+ * A change inside the display then rebuilds only its own render instructions,
+ * not those of every layer beside it.
+ */
 export function createPixiSceneLayerSlot(
   kind: string,
   order = defaultLayerOrder(kind),
+  options: { readonly renderGroup?: boolean } = {},
 ): PixiSceneLayerSlot {
   let display: PixiContainer | undefined;
 
@@ -39,6 +45,8 @@ export function createPixiSceneLayerSlot(
     order,
 
     setDisplay(nextDisplay) {
+      if (options.renderGroup && nextDisplay && !nextDisplay.isRenderGroup)
+        nextDisplay.isRenderGroup = true;
       display = nextDisplay;
     },
   };
@@ -56,6 +64,17 @@ export function syncPixiSceneLayerChildren(
     .sort((left, right) => left.order - right.order)
     .map((slot) => slot.getDisplay())
     .filter((display): display is PixiContainer => display !== undefined);
+
+  // A presentation update syncs the layers each time. Removing and adding back
+  // displays that are already in place would make Pixi rebuild every render
+  // group in the scene, the retained masks and boxes included.
+  const current = (scene as { children?: readonly unknown[] }).children;
+  if (
+    current?.length === displays.length &&
+    displays.every((display, index) => current[index] === display)
+  ) {
+    return;
+  }
 
   clearSceneChildren(scene);
 

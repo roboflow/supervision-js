@@ -439,9 +439,12 @@ export async function createPixiMediaScene(
   };
   // Editable geometry uses retained displays, so boxes and vectors can share
   // one ordered parent without changing the dense, non-editing raster paths.
+  // The parent is its own render group: a hover, a handle or a focus change
+  // redraws displays outside it, and Pixi then rebuilds only the instructions
+  // of the group that changed instead of walking every retained mask and box.
   const retainedGeometry =
     options.editingEngine || options.maskOrder === "detection"
-      ? new Container()
+      ? new Container({ isRenderGroup: true })
       : undefined;
   const boxLayer = createPixiBoxLayer({
     retainByIndex: options.maskOrder === "detection",
@@ -709,16 +712,30 @@ export async function createPixiMediaScene(
   const heatmapSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Heatmap);
   const maskSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Mask);
   const boxSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Box);
-  const vectorSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Vector);
+  // Layers that a hover, selection or focus change redraws each rebuild only
+  // their own render instructions.
+  const ownGroup = { renderGroup: true };
+  const vectorSlot = createPixiSceneLayerSlot(
+    PixiSceneLayerKind.Vector,
+    undefined,
+    ownGroup,
+  );
   const regionSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Region);
-  const focusSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Focus);
+  const focusSlot = createPixiSceneLayerSlot(
+    PixiSceneLayerKind.Focus,
+    undefined,
+    ownGroup,
+  );
   const previewSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Preview);
   const interactionSlot = createPixiSceneLayerSlot(
     PixiSceneLayerKind.Interaction,
+    undefined,
+    ownGroup,
   );
   const interactionLabelSlot = createPixiSceneLayerSlot(
     PixiSceneLayerKind.Label,
     interactionSlot.order,
+    ownGroup,
   );
   const handleSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Handle);
   // Guides keep their place just above the handles they used to share a
@@ -727,7 +744,11 @@ export async function createPixiMediaScene(
     PixiSceneLayerKind.Guide,
     handleSlot.order,
   );
-  const labelSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Label);
+  const labelSlot = createPixiSceneLayerSlot(
+    PixiSceneLayerKind.Label,
+    undefined,
+    ownGroup,
+  );
   const layerSlots = [
     mediaSlot,
     depthSlot,
