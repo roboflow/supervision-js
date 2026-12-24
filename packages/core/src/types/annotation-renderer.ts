@@ -14,6 +14,7 @@ import type { MaskStyle } from "#types/mask-style";
 import type { MarkerStyle } from "#types/marker-style";
 import type { OrientedBoxStyle } from "#types/oriented-box-style";
 import type { PercentageBarStyle } from "#types/percentage-bar-style";
+import type { VertexLabelStyle } from "#types/vertex-label-style";
 import type { PolygonStyle } from "#types/polygon-style";
 import type { PolylineStyle } from "#types/polyline-style";
 import type { AnnotationStyleContext } from "#types/style";
@@ -41,6 +42,7 @@ export const annotationRendererKinds = [
   "polygon",
   "polyline",
   "region",
+  "vertexLabel",
 ] as const;
 
 /** One supported built-in annotation renderer kind. */
@@ -66,6 +68,7 @@ export type AnnotationRenderer =
   | MarkerAnnotationRenderer
   | OrientedBoxAnnotationRenderer
   | PercentageBarAnnotationRenderer
+  | VertexLabelAnnotationRenderer
   | PolygonAnnotationRenderer
   | PolylineAnnotationRenderer
   | RegionAnnotationRenderer;
@@ -210,6 +213,12 @@ export interface OrientedBoxAnnotationRenderer extends BaseAnnotationRenderer {
 export interface PercentageBarAnnotationRenderer extends BaseAnnotationRenderer {
   readonly kind: "percentageBar";
   readonly style?: PercentageBarStyle | null;
+}
+
+/** One label per keypoint, drawn with the shared label machinery. */
+export interface VertexLabelAnnotationRenderer extends BaseAnnotationRenderer {
+  readonly kind: "vertexLabel";
+  readonly style?: VertexLabelStyle | null;
 }
 
 export interface PolygonAnnotationRenderer extends BaseAnnotationRenderer {
@@ -476,6 +485,9 @@ export type AnnotationRendererFactory = {
   readonly percentageBar: (
     options?: AnnotationRendererStyleOptions<"percentageBar">,
   ) => PercentageBarAnnotationRenderer;
+  readonly vertexLabel: (
+    options?: AnnotationRendererStyleOptions<"vertexLabel">,
+  ) => VertexLabelAnnotationRenderer;
   readonly polygon: (
     options?: AnnotationRendererStyleOptions<"polygon">,
   ) => PolygonAnnotationRenderer;
@@ -521,6 +533,7 @@ export const annotationRenderers: AnnotationRendererFactory = {
   orientedBox: (options) => createAnnotationRenderer("orientedBox", options),
   percentageBar: (options) =>
     createAnnotationRenderer("percentageBar", options),
+  vertexLabel: (options) => createAnnotationRenderer("vertexLabel", options),
   polygon: (options) => createAnnotationRenderer("polygon", options),
   polyline: (options) => createAnnotationRenderer("polyline", options),
   region: (options) => ({ kind: "region", ...options }),

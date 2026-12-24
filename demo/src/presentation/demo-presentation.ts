@@ -11,6 +11,7 @@ import {
   BaseOrientedBoxStyle,
   BasePolygonStyle,
   BasePolylineStyle,
+  BaseVertexLabelStyle,
   DEFAULT_DETECTION_CLASS_STYLES,
   DetectionInteractionState,
   type DetectionClassColorStyle,
@@ -41,6 +42,7 @@ import {
   type PercentageBarStyle,
   type PolygonStyle,
   type PolylineStyle,
+  type VertexLabelStyle,
   resolveDetectionClassColorStyle,
 } from "supervision";
 import {
@@ -87,6 +89,10 @@ export interface DemoPresentationSettings extends DemoHeatmapSettings {
   readonly percentageBarsEnabled: boolean;
   readonly polygonsEnabled: boolean;
   readonly polylinesEnabled: boolean;
+  readonly vertexLabelsEnabled: boolean;
+  readonly vertexLabelFontSize: number;
+  readonly vertexLabelBackgroundAlpha: number;
+  readonly vertexLabelPlacement: LabelPlacement;
   readonly percentageBarHeight: number;
   readonly percentageBarFillAlpha: number;
   readonly percentageBarPlacement: PercentageBarPlacement;
@@ -160,7 +166,8 @@ export type DemoPresentationLayerSetting =
   | "orientedBoxEnabled"
   | "percentageBarsEnabled"
   | "polygonsEnabled"
-  | "polylinesEnabled";
+  | "polylinesEnabled"
+  | "vertexLabelsEnabled";
 
 export type DemoPresentationAvailability = Partial<
   Record<DemoPresentationLayerSetting, boolean>
@@ -182,6 +189,7 @@ export const demoPresentationLayerSettings: readonly DemoPresentationLayerSettin
     "percentageBarsEnabled",
     "polygonsEnabled",
     "polylinesEnabled",
+    "vertexLabelsEnabled",
   ];
 
 /**
@@ -296,6 +304,10 @@ export const defaultDemoPresentationSettings: DemoPresentationSettings = {
   orientedBoxFillAlpha: 0.16,
   orientedBoxStrokeWidth: 2,
   percentageBarsEnabled: false,
+  vertexLabelsEnabled: false,
+  vertexLabelFontSize: 10,
+  vertexLabelBackgroundAlpha: 0.85,
+  vertexLabelPlacement: LabelPlacement.Top,
   percentageBarFillAlpha: 1,
   percentageBarHeight: 8,
   percentageBarPlacement: PercentageBarPlacement.Top,
@@ -343,6 +355,9 @@ export function createDemoPresentation(
   const polylineStyle = settings.polylinesEnabled
     ? createDemoPolylineStyle(settings)
     : null;
+  const vertexLabelStyle = settings.vertexLabelsEnabled
+    ? createDemoVertexLabelStyle(settings)
+    : null;
 
   return {
     // The demo uses contain-fit media, so this colour is visible in the
@@ -365,6 +380,7 @@ export function createDemoPresentation(
     percentageBarStyle,
     polygonStyle,
     polylineStyle,
+    vertexLabelStyle,
     maskHaloStyle,
     renderers: [
       ...(boxStyle ? [annotationRenderers.box({ style: boxStyle })] : []),
@@ -403,6 +419,9 @@ export function createDemoPresentation(
         ? [annotationRenderers.keypoints({ style: keypointStyle })]
         : []),
       ...(labelStyle ? [annotationRenderers.label({ style: labelStyle })] : []),
+      ...(vertexLabelStyle
+        ? [annotationRenderers.vertexLabel({ style: vertexLabelStyle })]
+        : []),
     ],
   };
 }
@@ -754,6 +773,43 @@ function createDemoMaskStyle(settings: DemoPresentationSettings): MaskStyle {
       };
     },
   };
+}
+
+/** COCO-17 keypoint names, in the order pose models return them. */
+export const demoCocoKeypointNames = [
+  "nose",
+  "left_eye",
+  "right_eye",
+  "left_ear",
+  "right_ear",
+  "left_shoulder",
+  "right_shoulder",
+  "left_elbow",
+  "right_elbow",
+  "left_wrist",
+  "right_wrist",
+  "left_hip",
+  "right_hip",
+  "left_knee",
+  "right_knee",
+  "left_ankle",
+  "right_ankle",
+] as const;
+
+function createDemoVertexLabelStyle(
+  settings: DemoPresentationSettings,
+): VertexLabelStyle {
+  return new BaseVertexLabelStyle({
+    background: (detection) => ({
+      alpha: settings.vertexLabelBackgroundAlpha,
+      color: resolveClassStyle(detection, settings).fill,
+    }),
+    placement: settings.vertexLabelPlacement,
+    shouldRender: (detection) => passesConfidenceThreshold(detection, settings),
+    text: (_detection, { keypointIndex }) =>
+      demoCocoKeypointNames[keypointIndex],
+    textStyle: { fontSize: settings.vertexLabelFontSize },
+  });
 }
 
 function createDemoPercentageBarStyle(

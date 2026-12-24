@@ -125,6 +125,7 @@ describe("annotation renderer presentation", () => {
       percentageBar: annotationRenderers.percentageBar,
       polygon: annotationRenderers.polygon,
       polyline: annotationRenderers.polyline,
+      vertexLabel: annotationRenderers.vertexLabel,
     } as const;
 
     for (const kind of styledAnnotationRendererKinds) {

@@ -209,6 +209,7 @@ function createOptions(container: HTMLElement): MediaRendererSceneOptions {
     maxDevicePixelRatio: 1,
     orientedBoxStyle: undefined,
     percentageBarStyle: undefined,
+    vertexLabelStyle: undefined,
     polygonStyle: undefined,
     polylineStyle: null,
     presentedFrames: undefined,

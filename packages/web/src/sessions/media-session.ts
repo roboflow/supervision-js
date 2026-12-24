@@ -199,6 +199,7 @@ export async function createMediaSession(
       markerStyle: initialPresentation.markerStyle,
       orientedBoxStyle: initialPresentation.orientedBoxStyle,
       percentageBarStyle: initialPresentation.percentageBarStyle,
+      vertexLabelStyle: initialPresentation.vertexLabelStyle,
       polygonStyle: initialPresentation.polygonStyle,
       polylineStyle: initialPresentation.polylineStyle,
       renderers: initialPresentation.renderers,

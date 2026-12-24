@@ -59,6 +59,10 @@ import type {
   PercentageBarStyleContext,
 } from "#types/percentage-bar-style";
 import type {
+  VertexLabelStyle,
+  VertexLabelStyleContext,
+} from "#types/vertex-label-style";
+import type {
   PolygonDrawInstruction,
   PolygonStyle,
   PolygonStyleContext,
@@ -85,6 +89,7 @@ export interface PresentationStyleSet {
   readonly markerStyle?: MarkerStyle | null;
   readonly orientedBoxStyle?: OrientedBoxStyle | null;
   readonly percentageBarStyle?: PercentageBarStyle | null;
+  readonly vertexLabelStyle?: VertexLabelStyle | null;
   readonly polygonStyle?: PolygonStyle | null;
   readonly polylineStyle?: PolylineStyle | null;
 }
@@ -190,6 +195,12 @@ export function createSourceAwarePresentation(
           sourcePresentations,
         )
       : globalPresentation.percentageBarStyle,
+    vertexLabelStyle: shouldApplySourceStyle("vertexLabelStyle")
+      ? new SourceAwareVertexLabelStyle(
+          globalPresentation.vertexLabelStyle ?? null,
+          sourcePresentations,
+        )
+      : globalPresentation.vertexLabelStyle,
     maskHaloStyle: shouldApplySourceStyle("maskHaloStyle")
       ? new SourceAwareMaskHaloStyle(
           normalizeGlobalMaskHaloStyle(globalPresentation.maskHaloStyle),
@@ -407,6 +418,30 @@ class SourceAwareOrientedBoxStyle implements OrientedBoxStyle {
       this.sourcePresentations,
       "orientedBoxStyle",
     )?.resolve(detection, context);
+  }
+}
+
+class SourceAwareVertexLabelStyle implements VertexLabelStyle {
+  constructor(
+    private readonly globalStyle: VertexLabelStyle | null,
+    private readonly sourcePresentations: ReadonlyMap<
+      string,
+      SourcePresentation | undefined
+    >,
+  ) {}
+
+  resolve(
+    detection: Detection,
+    context: VertexLabelStyleContext,
+  ): readonly LabelDrawInstruction[] | undefined {
+    const style = resolveSourceStyle(
+      detection,
+      this.globalStyle,
+      this.sourcePresentations,
+      "vertexLabelStyle",
+    );
+
+    return style?.resolve(detection, context);
   }
 }
 

@@ -35,10 +35,12 @@ describe("docs annotation renderers", () => {
                       ? ["orientedBoxEnabled"]
                       : renderer === "percentage-bar"
                         ? ["percentageBarsEnabled"]
-                        : renderer === "regions" ||
-                            renderer === "region-effects"
-                          ? []
-                          : [`${renderer}Enabled`];
+                        : renderer === "vertex-labels"
+                          ? ["keypointsEnabled", "vertexLabelsEnabled"]
+                          : renderer === "regions" ||
+                              renderer === "region-effects"
+                            ? []
+                            : [`${renderer}Enabled`];
 
       expect(enabled).toEqual(expectedEnabled);
     }

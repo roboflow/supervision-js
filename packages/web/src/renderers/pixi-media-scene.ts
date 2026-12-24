@@ -22,6 +22,7 @@ import {
 } from "supervision-js-core";
 import type { FocusStyle } from "supervision-js-core";
 import type { LabelStyle } from "supervision-js-core";
+import type { VertexLabelStyle } from "supervision-js-core";
 import type { MaskStyle } from "supervision-js-core";
 import {
   annotationRendererKinds,
@@ -323,6 +324,8 @@ export async function createPixiMediaScene(
   let drawnEditingState: AnnotationEditingState | undefined;
   let currentFocusStyle: FocusStyle | null = options.focusStyle ?? null;
   let currentLabelStyle: LabelStyle | null = options.labelStyle ?? null;
+  let currentVertexLabelStyle: VertexLabelStyle | null =
+    options.vertexLabelStyle ?? null;
   let currentMaskStyle: MaskStyle | null = options.maskStyle ?? null;
   let annotationAntialiasing = options.annotationAntialiasing ?? false;
   let annotationAntialiasResolution = 1;
@@ -626,18 +629,20 @@ export async function createPixiMediaScene(
     : undefined;
 
   maskLayer?.setFillVisible(currentMaskStyle !== null);
-  let labelLayer = options.labelStyle
-    ? createPixiLabelLayer({
-        Container,
-        Graphics,
-        Text,
-        detectionTimeline: annotationDetectionTimeline,
-        labelStyle: options.labelStyle,
-        getBoundary: resolveLabelBoundary,
-        getRenderedBoxes: () => boxLayer.getRenderedBoxes(),
-        resolveContextState: resolveLabelContextState,
-      })
-    : undefined;
+  let labelLayer =
+    options.labelStyle || options.vertexLabelStyle
+      ? createPixiLabelLayer({
+          Container,
+          Graphics,
+          Text,
+          detectionTimeline: annotationDetectionTimeline,
+          labelStyle: options.labelStyle ?? undefined,
+          vertexLabelStyle: options.vertexLabelStyle ?? undefined,
+          getBoundary: resolveLabelBoundary,
+          getRenderedBoxes: () => boxLayer.getRenderedBoxes(),
+          resolveContextState: resolveLabelContextState,
+        })
+      : undefined;
 
   await app.init({
     autoDensity: true,
@@ -2158,6 +2163,7 @@ export async function createPixiMediaScene(
         boxLayer.invalidate();
         vectorLayer.setStyles({});
         labelLayer?.setLabelStyle(currentLabelStyle);
+        labelLayer?.setVertexLabelStyle(currentVertexLabelStyle);
         polygonLayer?.setPolygonStyle(currentPolygonStyle);
         if (maskVisibilityChanged && resolveMaskPreparationStyle()) {
           visibilityVersion += 1;
@@ -2291,12 +2297,26 @@ export async function createPixiMediaScene(
       if (presentation.labelStyle !== undefined) {
         currentLabelStyle = presentation.labelStyle;
         const nextLabelLayer = presentation.labelStyle
-          ? ensureLabelLayer(presentation.labelStyle)
+          ? ensureLabelLayer()
           : labelLayer;
 
         nextLabelLayer?.setLabelStyle(presentation.labelStyle);
 
         if (presentation.labelStyle) {
+          attachLabelLayerDisplay();
+          syncSceneChildren();
+        }
+      }
+
+      if (presentation.vertexLabelStyle !== undefined) {
+        currentVertexLabelStyle = presentation.vertexLabelStyle;
+        const nextLabelLayer = presentation.vertexLabelStyle
+          ? ensureLabelLayer()
+          : labelLayer;
+
+        nextLabelLayer?.setVertexLabelStyle(presentation.vertexLabelStyle);
+
+        if (presentation.vertexLabelStyle) {
           attachLabelLayerDisplay();
           syncSceneChildren();
         }
@@ -3575,16 +3595,15 @@ export async function createPixiMediaScene(
     mediaSprite.height = mediaHeight;
   }
 
-  function ensureLabelLayer(
-    labelStyle: NonNullable<typeof options.labelStyle>,
-  ) {
+  function ensureLabelLayer() {
     if (!labelLayer) {
       labelLayer = createPixiLabelLayer({
         Container,
         Graphics,
         Text,
         detectionTimeline: annotationDetectionTimeline,
-        labelStyle,
+        labelStyle: currentLabelStyle ?? undefined,
+        vertexLabelStyle: currentVertexLabelStyle ?? undefined,
         getBoundary: resolveLabelBoundary,
         getRenderedBoxes: () => boxLayer.getRenderedBoxes(),
         resolveContextState: resolveLabelContextState,

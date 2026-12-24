@@ -28,6 +28,7 @@ import type { MaskHaloStyle, MaskStyle } from "supervision-js-core";
 import type { MarkerStyle } from "supervision-js-core";
 import type { OrientedBoxStyle } from "supervision-js-core";
 import type { PercentageBarStyle } from "supervision-js-core";
+import type { VertexLabelStyle } from "supervision-js-core";
 import type {
   RegionAnnotationRenderer,
   DepthAnnotationRenderer,
@@ -74,6 +75,7 @@ export interface MediaRendererSceneOptions {
   readonly markerStyle: MarkerStyle | null | undefined;
   readonly orientedBoxStyle: OrientedBoxStyle | null | undefined;
   readonly percentageBarStyle: PercentageBarStyle | null | undefined;
+  readonly vertexLabelStyle: VertexLabelStyle | null | undefined;
   readonly polygonStyle: PolygonStyle | null | undefined;
   readonly polylineStyle: PolylineStyle | null | undefined;
   /**

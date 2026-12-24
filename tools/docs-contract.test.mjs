@@ -540,6 +540,7 @@ test("every fixture-backed annotation renderer has a focused live playground", a
     "keypoints",
     "regions",
     "region-effects",
+    "vertex-labels",
   ];
   const pages = {
     boxes: "boxes.md",
@@ -556,6 +557,7 @@ test("every fixture-backed annotation renderer has a focused live playground", a
     polylines: "polylines.md",
     regions: "asset-regions.md",
     "region-effects": "region-effects.md",
+    "vertex-labels": "vertex-labels.md",
   };
   const factories = {
     boxes: "box",
@@ -572,6 +574,7 @@ test("every fixture-backed annotation renderer has a focused live playground", a
     polylines: "polyline",
     regions: "region",
     "region-effects": "region",
+    "vertex-labels": "vertexLabel",
   };
   const annotationRendererIndex = await readFile(
     path.join(publicDocsDir, "annotation-renderers.md"),
