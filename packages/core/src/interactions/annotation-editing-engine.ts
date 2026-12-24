@@ -88,8 +88,18 @@ export function createAnnotationEditingEngine(
 
   return {
     getState: () => state,
-    getHandles: (detection, viewportScale = scale()) =>
-      getAnnotationHandles(detection, viewportScale, handleOptions()),
+    getHandles: (detection, viewportScale = scale()) => {
+      const handles = getAnnotationHandles(
+        detection,
+        viewportScale,
+        handleOptions(),
+      );
+      return insertionPausedForPath()
+        ? handles.filter(
+            (handle) => handle.kind !== AnnotationHandleKind.AddVertex,
+          )
+        : handles;
+    },
     setModifiers(modifiers) {
       if (
         gesture?.kind !== "resize" ||
@@ -330,6 +340,12 @@ export function createAnnotationEditingEngine(
     beginHandleDrag(detection, handle, input) {
       if (isOtherPointer(input)) return;
       if (detection.locked || detection.mask) return;
+      // A path being drawn keeps its press: no insertion handle interrupts it.
+      if (
+        insertionPausedForPath() &&
+        handle.kind === AnnotationHandleKind.AddVertex
+      )
+        return;
       gesture = {
         current: input,
         detection,
@@ -608,6 +624,19 @@ export function createAnnotationEditingEngine(
    * tool. A path being drawn keeps that rule, so its next point is never an
    * insertion into the selected annotation.
    */
+  /**
+   * With edge insertion kept under a creation tool, a path being drawn
+   * offers no insertion handle at all, its midpoints included, so the next
+   * point of the new shape never inserts into the selected one.
+   */
+  function insertionPausedForPath(): boolean {
+    return (
+      tool !== null &&
+      options.edgeInsertionWithCreationTool === true &&
+      gesture?.kind === "path"
+    );
+  }
+
   function handleOptions(): AnnotationHandleOptions {
     if (!tool) return options;
     if (

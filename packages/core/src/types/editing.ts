@@ -195,8 +195,9 @@ export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions 
    * Keeps `vertexInsertion: "edge"` while a creation tool is set. A press on
    * the selected polygon's or polyline's edge then inserts a vertex, as it does
    * without a tool, instead of placing the first point of a new annotation.
-   * A path being drawn keeps its presses: its next point never inserts into the
-   * selected annotation. Defaults to false.
+   * A path being drawn keeps its presses: while it is drawn, the selected
+   * annotation offers no insertion handle, its midpoints included, so the next
+   * point never inserts into it. Defaults to false.
    */
   readonly edgeInsertionWithCreationTool?: boolean;
   readonly onStateChange?: (state: AnnotationEditingState) => void;

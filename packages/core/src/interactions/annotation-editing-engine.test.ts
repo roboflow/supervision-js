@@ -2309,14 +2309,33 @@ describe("annotation editing engine", () => {
     expect(onCommit).toHaveBeenCalledTimes(3);
     expect(engine.hasCreationTool()).toBe(true);
 
-    // While a path is being drawn, the edge band takes no press, so the next
-    // point never inserts into the selected annotation.
+    // While a path is being drawn, no insertion handle takes a press, the
+    // midpoints included, so the next point never inserts into the selected
+    // annotation and the path survives.
+    const midpoint = pickAnnotationHandle(engine.getHandles(square), {
+      x: 50,
+      y: 1,
+    })!;
+    expect(midpoint.kind).toBe(AnnotationHandleKind.AddVertex);
+    onCommit.mockClear();
     engine.pointerDown(input({ x: 150, y: 150 }, 100));
     engine.pointerUp(input({ x: 150, y: 150 }, 110));
     expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Creating);
     expect(
       pickAnnotationHandle(engine.getHandles(square), { x: 25, y: 2 }),
     ).toBeUndefined();
+    expect(
+      pickAnnotationHandle(engine.getHandles(square), { x: 50, y: 1 }),
+    ).toBeUndefined();
+    // A host holding an insertion handle from before cannot interrupt it.
+    engine.beginHandleDrag(square, midpoint, input({ x: 50, y: 1 }, 120));
+    engine.pointerUp(input({ x: 50, y: 1 }, 130));
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Creating);
+    // A vertex still takes its press during the path, as without the option.
+    expect(
+      pickAnnotationHandle(engine.getHandles(square), { x: 0, y: 100 })?.kind,
+    ).toBe(AnnotationHandleKind.Vertex);
   });
 
   it("moves every handle with the first pixel of movement but keeps a whole shape still", () => {
