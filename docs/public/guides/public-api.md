@@ -490,8 +490,11 @@ nothing: a drag moves the vertex or inserts one. To edit paths on click, pass
 clicked vertex while keeping at least three polygon or two polyline vertices,
 and `vertexInsertion: "edge"`, which lets a press anywhere along an edge insert
 a vertex: a click inserts it at the closest point on the edge, and a drag
-places it under the pointer. Edge insertion applies only while no creation
-tool is set. A vertex click deletes with a creation tool set too: the selected
+places it under the pointer. `edgeHitWidth` sets how wide that band is in
+CSS pixels, 6 by default. Edge insertion applies only while no creation
+tool is set, unless you also pass `edgeInsertionWithCreationTool: true`: a
+press on the selected annotation's edge then inserts a vertex with a tool set
+too, except while a path is being drawn. A vertex click deletes with a creation tool set too: the selected
 vertex takes the press ahead of the tool, so the click places no point.
 Every handle (a vertex, a keypoint, an edge's midpoint, a box corner or side,
 and a rotation handle) moves with the first pixel of travel, so a short nudge

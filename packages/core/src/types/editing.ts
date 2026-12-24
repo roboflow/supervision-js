@@ -93,9 +93,16 @@ export interface AnnotationHandleOptions {
    * and only a drag inserts. `"edge"` also takes it anywhere along the edge,
    * in a band as wide as a box side's, and a click inserts the vertex at the
    * closest point on the edge. Vertex and midpoint hit areas keep priority.
-   * An engine applies this only while no creation tool is set.
+   * An engine applies this only while no creation tool is set, unless its
+   * `edgeInsertionWithCreationTool` is true.
    */
   readonly vertexInsertion?: "midpoint" | "edge";
+  /**
+   * Width in CSS pixels of the band along each edge that takes the insertion
+   * press with `vertexInsertion: "edge"`, centered on the edge. Defaults to 6,
+   * a box side's width. It stays that wide on screen at any zoom.
+   */
+  readonly edgeHitWidth?: number;
 }
 
 export interface AnnotationRotationContext {
@@ -184,6 +191,15 @@ export interface AnnotationEditingEngineOptions extends AnnotationHandleOptions 
    * new annotation's point.
    */
   readonly vertexClick?: "none" | "delete";
+  /**
+   * Keeps `vertexInsertion: "edge"` while a creation tool is set. A press on
+   * the selected polygon's or polyline's edge then inserts a vertex, as it does
+   * without a tool, instead of placing the first point of a new annotation.
+   * A path being drawn keeps its presses: while it is drawn, the selected
+   * annotation offers no insertion handle, its midpoints included, so the next
+   * point never inserts into it. Defaults to false.
+   */
+  readonly edgeInsertionWithCreationTool?: boolean;
   readonly onStateChange?: (state: AnnotationEditingState) => void;
   readonly onPreview?: (preview: Detection | null) => void;
   /** Runs before terminal idle subscribers; getState() already reflects completion. */

@@ -6,6 +6,7 @@ import {
   type AnnotationEditingEngineOptions,
   type AnnotationEditingState,
   type AnnotationHandleDefinition,
+  type AnnotationHandleOptions,
   type AnnotationPointerInput,
   type ConfiguredAnnotationEditingEngine,
 } from "#types/editing";
@@ -87,12 +88,18 @@ export function createAnnotationEditingEngine(
 
   return {
     getState: () => state,
-    getHandles: (detection, viewportScale = scale()) =>
-      getAnnotationHandles(
+    getHandles: (detection, viewportScale = scale()) => {
+      const handles = getAnnotationHandles(
         detection,
         viewportScale,
-        tool ? { ...options, vertexInsertion: "midpoint" } : options,
-      ),
+        handleOptions(),
+      );
+      return insertionPausedForPath()
+        ? handles.filter(
+            (handle) => handle.kind !== AnnotationHandleKind.AddVertex,
+          )
+        : handles;
+    },
     setModifiers(modifiers) {
       if (
         gesture?.kind !== "resize" ||
@@ -333,6 +340,12 @@ export function createAnnotationEditingEngine(
     beginHandleDrag(detection, handle, input) {
       if (isOtherPointer(input)) return;
       if (detection.locked || detection.mask) return;
+      // A path being drawn keeps its press: no insertion handle interrupts it.
+      if (
+        insertionPausedForPath() &&
+        handle.kind === AnnotationHandleKind.AddVertex
+      )
+        return;
       gesture = {
         current: input,
         detection,
@@ -605,6 +618,35 @@ export function createAnnotationEditingEngine(
    * so its click places no point and deletes the vertex with a tool set too.
    * An edge click inserts only without one, where the edge takes the press.
    */
+  /**
+   * The handle options in force. With a creation tool set, an edge takes a
+   * press only at its midpoint, unless the host keeps edge insertion with a
+   * tool. A path being drawn keeps that rule, so its next point is never an
+   * insertion into the selected annotation.
+   */
+  /**
+   * With edge insertion kept under a creation tool, a path being drawn
+   * offers no insertion handle at all, its midpoints included, so the next
+   * point of the new shape never inserts into the selected one.
+   */
+  function insertionPausedForPath(): boolean {
+    return (
+      tool !== null &&
+      options.edgeInsertionWithCreationTool === true &&
+      gesture?.kind === "path"
+    );
+  }
+
+  function handleOptions(): AnnotationHandleOptions {
+    if (!tool) return options;
+    if (
+      options.edgeInsertionWithCreationTool === true &&
+      gesture?.kind !== "path"
+    )
+      return options;
+    return { ...options, vertexInsertion: "midpoint" };
+  }
+
   function resolveHandleClick(
     active: Extract<ActiveGesture, { kind: "resize" }>,
     creating: boolean,
@@ -617,7 +659,7 @@ export function createAnnotationEditingEngine(
     )
       return deleteAnnotationVertex(detection, handle.geometryIndex);
     if (
-      !creating &&
+      (!creating || options.edgeInsertionWithCreationTool === true) &&
       handle.kind === AnnotationHandleKind.AddVertex &&
       handle.edgeIndex !== undefined &&
       options.vertexInsertion === "edge"

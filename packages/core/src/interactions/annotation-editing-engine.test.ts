@@ -2209,6 +2209,135 @@ describe("annotation editing engine", () => {
     ]);
   });
 
+  it("widens the edge insertion band to the host's edgeHitWidth", () => {
+    const square = {
+      id: "square",
+      polygon: {
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+      },
+    };
+    const at = (
+      options: Parameters<typeof createAnnotationEditingEngine>[0],
+      point: Point,
+      scale = 1,
+    ) =>
+      pickAnnotationHandle(
+        createAnnotationEditingEngine(options).getHandles(square, scale),
+        point,
+      )?.id;
+    // The default band is 6 px: 4.5 px off the edge misses it.
+    expect(at({ vertexInsertion: "edge" }, { x: 25, y: 4.5 })).toBeUndefined();
+    // A 10 px band takes it, and still misses 6 px off.
+    const wide = { vertexInsertion: "edge" as const, edgeHitWidth: 10 };
+    expect(at(wide, { x: 25, y: 4.5 })).toBe("add-0");
+    expect(at(wide, { x: 25, y: 6 })).toBeUndefined();
+    // It is measured on screen: at 200% zoom, 4.5 screen px is 2.25 media px.
+    expect(at(wide, { x: 25, y: 2.25 }, 2)).toBe("add-0");
+    expect(at(wide, { x: 25, y: 3 }, 2)).toBeUndefined();
+    // Midpoint insertion ignores it.
+    expect(at({ edgeHitWidth: 10 }, { x: 25, y: 4.5 })).toBeUndefined();
+  });
+
+  it("inserts on an edge click with a creation tool set when the host keeps edge insertion", () => {
+    const square = {
+      id: "square",
+      polygon: {
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 },
+        ],
+      },
+    };
+    const input = (point: Point, timestamp: number) => ({
+      point,
+      timestamp,
+      pointerId: 1,
+      mediaDimensions: { width: 200, height: 200 },
+    });
+    const click = (
+      engine: ReturnType<typeof createAnnotationEditingEngine>,
+      point: Point,
+      to = point,
+    ) => {
+      const handle = pickAnnotationHandle(engine.getHandles(square), point);
+      if (!handle) return undefined;
+      engine.beginHandleDrag(square, handle, input(point, 0));
+      engine.pointerMove(input(to, 16));
+      engine.pointerUp(input(to, 32));
+      return handle;
+    };
+    const polygonTool = {
+      geometry: AnnotationGeometryKind.Polygon,
+      createDetection: (points: Rect | readonly Point[]) => ({
+        polygon: { points: points as Point[] },
+      }),
+    };
+    const onCommit = vi.fn();
+    const engine = createAnnotationEditingEngine({
+      onCommit,
+      vertexClick: "delete",
+      vertexInsertion: "edge",
+      edgeInsertionWithCreationTool: true,
+    });
+    engine.setCreationTool(polygonTool);
+
+    // A click a quarter of the way along the top edge inserts a vertex there.
+    expect(click(engine, { x: 25, y: 2 })?.id).toBe("add-0");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit.mock.lastCall?.[0].polygon.points).toEqual([
+      { x: 0, y: 0 },
+      { x: 25, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 0, y: 100 },
+    ]);
+    // A drag from an edge inserts a vertex under the pointer.
+    click(engine, { x: 99, y: 25 }, { x: 130, y: 25 });
+    expect(onCommit.mock.lastCall?.[0].polygon.points[2]).toEqual({
+      x: 130,
+      y: 25,
+    });
+    // A vertex click still deletes, and the tool stays set.
+    expect(click(engine, { x: 101, y: 1 })?.id).toBe("vertex-1");
+    expect(onCommit).toHaveBeenCalledTimes(3);
+    expect(engine.hasCreationTool()).toBe(true);
+
+    // While a path is being drawn, no insertion handle takes a press, the
+    // midpoints included, so the next point never inserts into the selected
+    // annotation and the path survives.
+    const midpoint = pickAnnotationHandle(engine.getHandles(square), {
+      x: 50,
+      y: 1,
+    })!;
+    expect(midpoint.kind).toBe(AnnotationHandleKind.AddVertex);
+    onCommit.mockClear();
+    engine.pointerDown(input({ x: 150, y: 150 }, 100));
+    engine.pointerUp(input({ x: 150, y: 150 }, 110));
+    expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Creating);
+    expect(
+      pickAnnotationHandle(engine.getHandles(square), { x: 25, y: 2 }),
+    ).toBeUndefined();
+    expect(
+      pickAnnotationHandle(engine.getHandles(square), { x: 50, y: 1 }),
+    ).toBeUndefined();
+    // A host holding an insertion handle from before cannot interrupt it.
+    engine.beginHandleDrag(square, midpoint, input({ x: 50, y: 1 }, 120));
+    engine.pointerUp(input({ x: 50, y: 1 }, 130));
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(engine.getState().kind).toBe(AnnotationGestureStateKind.Creating);
+    // A vertex still takes its press during the path, as without the option.
+    expect(
+      pickAnnotationHandle(engine.getHandles(square), { x: 0, y: 100 })?.kind,
+    ).toBe(AnnotationHandleKind.Vertex);
+  });
+
   it("moves every handle with the first pixel of movement but keeps a whole shape still", () => {
     const onCommit = vi.fn();
     const engine = createAnnotationEditingEngine({ onCommit });

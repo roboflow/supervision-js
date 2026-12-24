@@ -35,7 +35,9 @@ export function getAnnotationHandles(
   const sideHitWidth = SIDE_HIT_WIDTH / viewportScale;
 
   const edgeHitWidth =
-    options.vertexInsertion === "edge" ? sideHitWidth : undefined;
+    options.vertexInsertion === "edge"
+      ? (options.edgeHitWidth ?? SIDE_HIT_WIDTH) / viewportScale
+      : undefined;
   if (detection.polygon)
     return getPathHandles(
       detection.polygon.points,
