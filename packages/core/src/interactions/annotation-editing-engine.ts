@@ -41,8 +41,13 @@ const CLICK_CANCEL_DIAGONAL = 25;
  * press closes the draft only where the ring lights up under the pointer.
  */
 const CLOSE_ZONE_SCREEN_PX = 7;
-/** CSS pixels a second press may land from the last vertex to count as a double click without native `detail`. */
-const DOUBLE_CLICK_SLOP_SCREEN_PX = 12;
+/**
+ * CSS pixels from the last placed vertex where a press completes a path draft,
+ * as the second press of a double click does. A press any further away adds a
+ * vertex, however fast it follows the last one: dense vertices along a thin
+ * object must not end the draft.
+ */
+const SAME_POINT_SCREEN_PX = 1;
 
 type ActiveGesture =
   | {
@@ -484,15 +489,12 @@ export function createAnnotationEditingEngine(
       ) * scale();
     const doubleClick =
       gesture.lastTimestamp !== null &&
-      (input.detail !== undefined
-        ? input.detail >= 2
-        : input.timestamp - gesture.lastTimestamp < CLICK_CANCEL_MS &&
-          Math.hypot(
-            input.point.x - gesture.points[gesture.points.length - 1]!.x,
-            input.point.y - gesture.points[gesture.points.length - 1]!.y,
-          ) *
-            scale() <=
-            DOUBLE_CLICK_SLOP_SCREEN_PX);
+      Math.hypot(
+        input.point.x - gesture.points[gesture.points.length - 1]!.x,
+        input.point.y - gesture.points[gesture.points.length - 1]!.y,
+      ) *
+        scale() <=
+        SAME_POINT_SCREEN_PX;
     if (
       gesture.points.length >= minimum &&
       ((tool.geometry === AnnotationGeometryKind.Polygon &&

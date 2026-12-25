@@ -398,6 +398,9 @@ segments to and from the pointer from `draftCursorStroke` and
 Once a polygon draft has three vertices, a press within 7 CSS pixels of its
 first vertex closes it. The overlay rings the first vertex at that radius and
 fills the ring while the pointer is inside it.
+A press within 1 CSS pixel of the last placed vertex completes a polygon,
+polyline or keypoint draft, as the second press of a double click does. A
+press any further away adds a vertex, however fast it follows the last one.
 A selected polygon or polyline takes its vertex handles from
 `selectionHandle.vertexFill`, `vertexStroke` and `vertexShape`, which default
 to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle

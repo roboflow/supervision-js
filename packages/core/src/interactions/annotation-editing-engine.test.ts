@@ -85,7 +85,7 @@ describe("annotation editing engine", () => {
     },
   );
 
-  it("measures the double-click fallback in screen pixels at the current zoom", () => {
+  it("completes a path only on a press on its last vertex, measured at the current zoom", () => {
     const onCommit = vi.fn();
     const engine = createAnnotationEditingEngine({
       onCommit,
@@ -99,13 +99,43 @@ describe("annotation editing engine", () => {
       { x: 10, y: 10 },
       { x: 70, y: 10 },
       { x: 77, y: 10 },
+      // 1 media px is 2 screen px at 2x: a new vertex, even right away.
+      { x: 78, y: 10 },
     ];
     points.forEach((point, index) => {
       engine.pointerDown({ point, timestamp: index * 65 });
       engine.pointerUp({ point, timestamp: index * 65 + 1 });
     });
     expect(onCommit).not.toHaveBeenCalled();
-    engine.pointerDown({ point: { x: 82, y: 10 }, timestamp: 195 });
+    engine.pointerDown({ point: { x: 78.4, y: 10 }, timestamp: 260 });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+      { polygon: { points } },
+      null,
+    );
+  });
+
+  it("adds fast, close vertices along a thin object instead of closing the polygon", () => {
+    const onCommit = vi.fn();
+    const engine = createAnnotationEditingEngine({ onCommit });
+    engine.setCreationTool({
+      geometry: AnnotationGeometryKind.Polygon,
+      createDetection: (points) => ({ polygon: { points: points as Point[] } }),
+    });
+    // Each press follows the last within 80 ms, 8 px away; a native detail of 2 changes nothing.
+    const points = [
+      { x: 0, y: 0 },
+      { x: 0, y: 100 },
+      { x: 8, y: 100 },
+      { x: 16, y: 100 },
+      { x: 16, y: 92 },
+    ];
+    points.forEach((point, index) => {
+      engine.pointerDown({ point, timestamp: index * 80, detail: 2 });
+      engine.pointerUp({ point, timestamp: index * 80 + 1 });
+    });
+    expect(onCommit).not.toHaveBeenCalled();
+    // A press on the last vertex completes the draft, however long after it, as legacy did.
+    engine.pointerDown({ point: { x: 16, y: 92 }, timestamp: 5000 });
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(
       { polygon: { points } },
       null,
