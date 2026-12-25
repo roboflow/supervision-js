@@ -35,7 +35,14 @@ const HANDLE_MOVE_EPSILON = 0.001;
 const CLICK_CANCEL_MS = 250;
 /** Media pixels: the diagonal of a box drawn faster than CLICK_CANCEL_MS that counts as a click. */
 const CLICK_CANCEL_DIAGONAL = 25;
-const CLOSE_ZONE_SCREEN_PX = 12;
+/**
+ * CSS pixels around a polygon draft's first vertex where a press closes it.
+ * The web overlay draws the same ring (`CREATION_CLOSE_ZONE_RADIUS`), so a
+ * press closes the draft only where the ring lights up under the pointer.
+ */
+const CLOSE_ZONE_SCREEN_PX = 7;
+/** CSS pixels a second press may land from the last vertex to count as a double click without native `detail`. */
+const DOUBLE_CLICK_SLOP_SCREEN_PX = 12;
 
 type ActiveGesture =
   | {
@@ -485,7 +492,7 @@ export function createAnnotationEditingEngine(
             input.point.y - gesture.points[gesture.points.length - 1]!.y,
           ) *
             scale() <=
-            CLOSE_ZONE_SCREEN_PX);
+            DOUBLE_CLICK_SLOP_SCREEN_PX);
     if (
       gesture.points.length >= minimum &&
       ((tool.geometry === AnnotationGeometryKind.Polygon &&

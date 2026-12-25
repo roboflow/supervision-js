@@ -47,6 +47,44 @@ describe("annotation editing engine", () => {
     );
   });
 
+  it.each([
+    { scale: 1, far: { x: 10, y: 0 }, near: { x: 6, y: 3 } },
+    // At 2x, 4 media px are 8 screen px: outside the zone.
+    { scale: 2, far: { x: 4, y: 0 }, near: { x: 3, y: 1 } },
+  ])(
+    "closes a polygon only within 7 screen px of its first vertex at $scale x",
+    ({ scale, far, near }) => {
+      const onCommit = vi.fn();
+      const engine = createAnnotationEditingEngine({
+        onCommit,
+        viewportScale: () => scale,
+      });
+      engine.setCreationTool({
+        geometry: AnnotationGeometryKind.Polygon,
+        createDetection: (points) => ({
+          polygon: { points: points as Point[] },
+        }),
+      });
+      // A strip a few screen px wide: its far corner lands near the first vertex.
+      const points = [
+        { x: 0, y: 0 },
+        { x: 0, y: 100 },
+        { x: far.x, y: 100 },
+        far,
+      ];
+      points.forEach((point, index) => {
+        engine.pointerDown({ point, timestamp: index * 1000 });
+        engine.pointerUp({ point, timestamp: index * 1000 + 1 });
+      });
+      expect(onCommit).not.toHaveBeenCalled();
+      engine.pointerDown({ point: near, timestamp: 5000 });
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(
+        { polygon: { points } },
+        null,
+      );
+    },
+  );
+
   it("measures the double-click fallback in screen pixels at the current zoom", () => {
     const onCommit = vi.fn();
     const engine = createAnnotationEditingEngine({

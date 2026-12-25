@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Graphics, Polygon } from "pixi.js";
 
 import {
+  AnnotationGeometryKind,
   AnnotationGestureStateKind,
   AnnotationHandleKind,
   applyAnnotationHandleDrag,
@@ -470,6 +471,63 @@ describe("Pixi annotation overlay presentation", () => {
     expect(graphics.moveTo.mock.calls.length).toBeGreaterThan(4);
   });
 
+  it.each([
+    { distance: 7, closes: true },
+    { distance: 8, closes: false },
+  ])(
+    "lights the close ring exactly where a press closes the draft ($distance screen px)",
+    ({ distance, closes }) => {
+      const onCommit = vi.fn();
+      const engine = createAnnotationEditingEngine({
+        onCommit,
+        viewportScale: () => 2,
+      });
+      engine.setCreationTool({
+        geometry: AnnotationGeometryKind.Polygon,
+        createDetection: (points) => ({
+          polygon: { points: points as { x: number; y: number }[] },
+        }),
+      });
+      for (const [index, point] of [
+        { x: 10, y: 10 },
+        { x: 10, y: 60 },
+        { x: 20, y: 60 },
+      ].entries()) {
+        engine.pointerDown({ point, timestamp: index * 1000 });
+        engine.pointerUp({ point, timestamp: index * 1000 + 1 });
+      }
+      const pointer = { x: 10 + distance / 2, y: 10 };
+      engine.pointerMove({ point: pointer, timestamp: 4000 });
+
+      const graphics = createGraphicsMock();
+      const layer = createPixiAnnotationOverlayLayer(engine, {
+        editingPreview: {
+          closeZoneStroke: { alpha: 1, color: 0x22c55e, width: 2 },
+          stroke: { alpha: 1, color: 0xff0056, width: 2 },
+        },
+      });
+      layer.attachGraphics(graphics as never);
+      layer.draw({
+        frame: undefined,
+        marquee: null,
+        mediaHeight: 100,
+        mediaWidth: 100,
+        now: 0,
+        pointer: null,
+        selectedDetectionIds: [],
+        viewportScale: 2,
+      });
+
+      // The ring is 7 screen px, 3.5 media px at 2x; a lit ring is filled.
+      expect(graphics.circle).toHaveBeenCalledWith(10, 10, 3.5);
+      const lit = graphics.fill.mock.calls.some(([fill]) => fill.alpha === 0.2);
+      expect(lit).toBe(closes);
+
+      engine.pointerDown({ point: pointer, timestamp: 5000 });
+      expect(onCommit).toHaveBeenCalledTimes(closes ? 1 : 0);
+    },
+  );
+
   it("styles a polygon draft's vertices and pointer segments from the overlay style", () => {
     const graphics = createGraphicsMock();
     const placed = [
@@ -725,7 +783,7 @@ describe("Pixi annotation overlay presentation", () => {
       viewportScale: 1,
     });
     expect(squares.rect).toHaveBeenCalledWith(4, 4, 12, 12);
-    expect(squares.circle).toHaveBeenCalledWith(10, 10, 8);
+    expect(squares.circle).toHaveBeenCalledWith(10, 10, 7);
     expect(squares.circle).not.toHaveBeenCalledWith(10, 10, 6);
   });
 
