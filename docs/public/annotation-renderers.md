@@ -15,6 +15,7 @@ children:
   - ./annotation-renderers/polygons.md
   - ./annotation-renderers/polylines.md
   - ./annotation-renderers/keypoints-and-skeletons.md
+  - ./annotation-renderers/vertex-labels.md
   - ./annotation-renderers/asset-regions.md
   - ./annotation-renderers/region-effects.md
 ---
@@ -57,6 +58,7 @@ fixture's committed semantic data rather than inventing geometry at runtime.
 - [Polygons](./annotation-renderers/polygons.md)
 - [Polylines](./annotation-renderers/polylines.md)
 - [Keypoints and skeletons](./annotation-renderers/keypoints-and-skeletons.md)
+- [Vertex labels](./annotation-renderers/vertex-labels.md)
 - [Regions](./annotation-renderers/asset-regions.md)
 - [Region effects](./annotation-renderers/region-effects.md)
 

@@ -489,6 +489,61 @@ describe("media session consumer workflows", () => {
     session.destroy();
   });
 
+  it("draws one label per keypoint from the vertex-label renderer", async () => {
+    resetMocks();
+    mediaMock.samples = [createMockSample(0, 0)];
+    const {
+      annotationRenderers,
+      BaseVertexLabelStyle,
+      createMediaSession,
+      MediaSessionStatus,
+    } = await import("./index");
+    const session = await createMediaSession({
+      container: createContainer(),
+      detections: {
+        frames: [
+          {
+            detections: [
+              {
+                className: "person",
+                keypoints: {
+                  edges: [[0, 1]],
+                  points: [
+                    { x: 12, y: 10 },
+                    { x: 20, y: 30 },
+                  ],
+                },
+                rect: { height: 40, width: 20, x: 20, y: 30 },
+              },
+            ],
+            frameIndex: 0,
+            mediaTime: 0,
+          },
+        ],
+      },
+      media: "sample.mp4",
+      presentation: {
+        renderers: [
+          annotationRenderers.vertexLabel({
+            style: new BaseVertexLabelStyle({
+              text: (_detection, { keypointIndex }) =>
+                ["nose", "left_wrist"][keypointIndex],
+            }),
+          }),
+        ],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        pixiMock.textInstances.map(({ text }) => text).filter(Boolean),
+      ).toEqual(["nose", "left_wrist"]);
+    });
+
+    expect(session.getState().status).not.toBe(MediaSessionStatus.Error);
+    session.destroy();
+  });
+
   it("delivers detection picks through session interaction callbacks", async () => {
     resetMocks();
     mediaMock.samples = [createMockSample(0, 0)];

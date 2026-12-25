@@ -7,6 +7,7 @@ import type { BufferedDetectionTimeline } from "supervision-js-core";
 import type { DetectionFrame } from "supervision-js-core";
 import {
   BaseBoxStyle,
+  BaseVertexLabelStyle,
   createDefaultAnnotationPresentation,
   DetectionMaskEncoding,
   LabelPlacement,
@@ -1285,6 +1286,107 @@ describe("pixi label layer", () => {
 
     layer.drawFrame(99);
     expect(layer.getDetectionLabelBounds("player-1")).toBeNull();
+  });
+
+  describe("vertex labels", () => {
+    const poseFrame: DetectionFrame = {
+      detections: [
+        {
+          className: "person",
+          id: "person-1",
+          keypoints: {
+            edges: [[0, 1]],
+            points: [
+              { x: 30, y: 20 },
+              { x: 60, y: 70 },
+            ],
+          },
+          rect: { height: 80, width: 60, x: 45, y: 50 },
+        },
+      ],
+      frameIndex: 1,
+      mediaTime: 1,
+    };
+    const createPoseLayer = (labelStyle?: LabelStyle) =>
+      createPixiLabelLayer({
+        Container: FakeContainer as never,
+        Graphics: FakeGraphics as never,
+        Text: FakeText as never,
+        detectionTimeline: createTimeline([poseFrame]),
+        labelStyle,
+        vertexLabelStyle: new BaseVertexLabelStyle({
+          background: { paddingX: 0, paddingY: 0 },
+          text: (_detection, { keypointIndex }) =>
+            ["nose", "left_wrist"][keypointIndex],
+        }),
+      });
+    const visibleTexts = (container: FakeContainer) =>
+      container.children
+        .filter(
+          (child): child is FakeText =>
+            child instanceof FakeText && child.visible,
+        )
+        .map(({ text, x, y }) => ({ text, x, y }));
+
+    it("draws one label centered on each keypoint", () => {
+      const layer = createPoseLayer();
+      const container = layer.createContainer() as FakeContainer;
+
+      layer.drawFrame(1);
+
+      // Text measures 20x10, so a centered label starts 10 left and 5 up.
+      expect(visibleTexts(container)).toEqual([
+        { text: "nose", x: 20, y: 15 },
+        { text: "left_wrist", x: 50, y: 65 },
+      ]);
+    });
+
+    it("draws vertex labels beside the detection's own label", () => {
+      const layer = createPoseLayer(createStableLabelStyle());
+      const container = layer.createContainer() as FakeContainer;
+
+      layer.drawFrame(1);
+
+      expect(visibleTexts(container).map(({ text }) => text)).toEqual([
+        "player 93%",
+        "nose",
+        "left_wrist",
+      ]);
+    });
+
+    it("picks the detection under a vertex label", () => {
+      const layer = createPoseLayer();
+      layer.createContainer();
+      layer.drawFrame(1);
+
+      expect(
+        layer.pickDetectionAtPoint({ x: 55, y: 68 }, 1)?.detection.id,
+      ).toBe("person-1");
+      expect(layer.pickDetectionAtPoint({ x: 5, y: 5 }, 1)).toBeNull();
+    });
+
+    it("moves every vertex label with its detection", () => {
+      const layer = createPoseLayer();
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+
+      expect(layer.translateDetection("person-1", 5, -5)).toBe(true);
+      expect(visibleTexts(container)).toEqual([
+        { text: "nose", x: 25, y: 10 },
+        { text: "left_wrist", x: 55, y: 60 },
+      ]);
+    });
+
+    it("stops drawing them when the style is removed", () => {
+      const layer = createPoseLayer();
+      const container = layer.createContainer() as FakeContainer;
+      layer.drawFrame(1);
+
+      layer.setVertexLabelStyle(null);
+      layer.drawFrame(1);
+
+      expect(visibleTexts(container)).toEqual([]);
+    });
   });
 });
 

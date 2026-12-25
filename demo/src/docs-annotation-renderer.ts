@@ -1,4 +1,5 @@
 import {
+  LabelPlacement,
   MarkerShape,
   PercentageBarPlacement,
   StrokeAlignment,
@@ -30,6 +31,7 @@ export const docsAnnotationRendererIds = [
   "polygons",
   "polylines",
   "keypoints",
+  "vertex-labels",
   "regions",
   "region-effects",
 ] as const;
@@ -56,6 +58,7 @@ export type DocsAnnotationRendererSelectSetting =
   | "markerPosition"
   | "markerShape"
   | "percentageBarPlacement"
+  | "vertexLabelPlacement"
   | "maskStrokeAlignment";
 
 export interface DocsAnnotationRendererSelectControl {
@@ -417,6 +420,38 @@ export const docsAnnotationRenderers: Readonly<
     description: "Pose markers and skeleton edges",
     title: "Keypoints & Skeletons",
   },
+  "vertex-labels": {
+    controls: [
+      {
+        key: "vertexLabelFontSize",
+        label: "Font size",
+        max: 18,
+        min: 6,
+        step: 1,
+        unit: "pixels",
+      },
+      {
+        key: "vertexLabelBackgroundAlpha",
+        label: "Background opacity",
+        max: 1,
+        min: 0,
+        step: 0.05,
+        unit: "percent",
+      },
+    ],
+    description: "One COCO keypoint name beside each pose point",
+    selects: [
+      {
+        key: "vertexLabelPlacement",
+        label: "Placement",
+        options: [
+          { label: "Above the point", value: LabelPlacement.Top },
+          { label: "On the point", value: LabelPlacement.Center },
+        ],
+      },
+    ],
+    title: "Vertex Labels",
+  },
   regions: {
     controls: [],
     description:
@@ -463,7 +498,7 @@ export function createDocsAnnotationRendererPresentation(
     ellipseColor: DOCS_ELLIPSE_COLOR,
     ellipsesEnabled: renderer === "ellipse",
     focusEnabled: false,
-    keypointsEnabled: renderer === "keypoints",
+    keypointsEnabled: renderer === "keypoints" || renderer === "vertex-labels",
     labelsEnabled: renderer === "labels",
     // The halo page renders the glow alone so the silhouette-following
     // effect is unmistakable; the scene prepares mask coverage internally.
@@ -473,6 +508,7 @@ export function createDocsAnnotationRendererPresentation(
     masksEnabled: renderer === "masks" || renderer === "polylines",
     markersEnabled: renderer === "markers",
     percentageBarsEnabled: renderer === "percentage-bar",
+    vertexLabelsEnabled: renderer === "vertex-labels",
     ...(renderer === "markers"
       ? {
           markerPosition: "bottom-center" as const,
@@ -699,6 +735,31 @@ export function createDocsAnnotationRendererSnippet(
     }),
   ],
 });`;
+    case "vertex-labels":
+      return `const cocoKeypointNames = [
+  "nose", "left_eye", "right_eye", "left_ear", "right_ear",
+  "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+  "left_wrist", "right_wrist", "left_hip", "right_hip",
+  "left_knee", "right_knee", "left_ankle", "right_ankle",
+];
+
+session.setPresentation({
+  renderers: [
+    annotationRenderers.keypoints(),
+    annotationRenderers.vertexLabel({
+      style: new BaseVertexLabelStyle({
+        background: (detection) => ({
+          alpha: ${formatNumber(settings.vertexLabelBackgroundAlpha)},
+          color: resolveDetectionClassColorStyle(detection.className).fill,
+        }),
+        placement: LabelPlacement.${labelPlacementMemberNames[settings.vertexLabelPlacement]},
+        text: (_detection, { keypointIndex }) =>
+          cocoKeypointNames[keypointIndex],
+        textStyle: { fontSize: ${formatNumber(settings.vertexLabelFontSize)} },
+      }),
+    }),
+  ],
+});`;
   }
 }
 
@@ -715,6 +776,14 @@ const markerShapeMemberNames: Readonly<Record<MarkerShape, string>> = {
   [MarkerShape.Cross]: "Cross",
   [MarkerShape.Square]: "Square",
   [MarkerShape.Triangle]: "Triangle",
+};
+
+const labelPlacementMemberNames: Readonly<Record<LabelPlacement, string>> = {
+  [LabelPlacement.Top]: "Top",
+  [LabelPlacement.Bottom]: "Bottom",
+  [LabelPlacement.InsideTop]: "InsideTop",
+  [LabelPlacement.InsideBottom]: "InsideBottom",
+  [LabelPlacement.Center]: "Center",
 };
 
 const percentageBarPlacementMemberNames: Readonly<

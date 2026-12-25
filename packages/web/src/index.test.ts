@@ -63,6 +63,7 @@ describe("package entrypoint", () => {
       "BasePercentageBarStyle",
       "BasePolygonStyle",
       "BasePolylineStyle",
+      "BaseVertexLabelStyle",
       "BoxShape",
       "BoxStrokeAlignment",
       "DEFAULT_DETECTION_CLASS_STYLES",
@@ -186,6 +187,7 @@ describe("package entrypoint", () => {
       polygon: expect.any(Function),
       polyline: expect.any(Function),
       region: expect.any(Function),
+      vertexLabel: expect.any(Function),
     });
     expect(entrypoint.createMediaStreamRendererSource).toEqual(
       expect.any(Function),

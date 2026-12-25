@@ -7,6 +7,7 @@ import type {
   LabelBoundary,
   LabelDrawInstruction,
   LabelStyle,
+  VertexLabelStyle,
   LabelTextStyle,
   Rect,
   DetectionPickPoint,
@@ -50,6 +51,8 @@ interface PixiLabelEntry {
 
 interface LabelHitRect {
   readonly detectionIndex: number;
+  /** Key of the label entry this rectangle belongs to. */
+  readonly key: string;
   x: number;
   y: number;
   width: number;
@@ -69,6 +72,8 @@ export interface PixiLabelLayerOptions {
   readonly Text: new (options: { text?: string; style?: unknown }) => PixiText;
   readonly detectionTimeline: BufferedDetectionTimeline;
   readonly labelStyle: LabelStyle | undefined;
+  /** Per-keypoint labels, drawn after each detection's own label. */
+  readonly vertexLabelStyle?: VertexLabelStyle | undefined;
   readonly getRenderedBoxes?: () => PixiRenderedBoxFrame | undefined;
   readonly resolveContextState?: (
     detection: Detection,
@@ -93,6 +98,7 @@ export interface PixiLabelLayer {
     preview?: Detection | null,
   ): void;
   setLabelStyle(labelStyle: LabelStyle | null): void;
+  setVertexLabelStyle(vertexLabelStyle: VertexLabelStyle | null): void;
   setBackgroundAntialiasFilter(filter: PixiFilter | null): void;
   translateDetection(id: string | number, x: number, y: number): boolean;
   getDetectionLabelBounds(id: string | number): {
@@ -125,6 +131,7 @@ export function createPixiLabelLayer({
   Text,
   detectionTimeline,
   labelStyle,
+  vertexLabelStyle,
   getRenderedBoxes,
   resolveContextState,
   getBoundary,
@@ -132,6 +139,7 @@ export function createPixiLabelLayer({
   const entries: PixiLabelEntry[] = [];
   let container: PixiContainer | undefined;
   let currentLabelStyle = labelStyle;
+  let currentVertexLabelStyle = vertexLabelStyle;
   // A versioned source can replace a frame without changing its media time or
   // frame index. Buffered frames are immutable snapshots, so retain by object.
   let lastFrame: DetectionFrame | undefined;
@@ -395,7 +403,7 @@ export function createPixiLabelLayer({
     clearLayout();
     frameBoundaries.clear();
 
-    if (!currentLabelStyle) {
+    if (!currentLabelStyle && !currentVertexLabelStyle) {
       hideEntriesFrom(0);
       return;
     }
@@ -408,37 +416,61 @@ export function createPixiLabelLayer({
           (right.detection.zIndex ?? right.detectionIndex),
       );
 
-    for (const { detection, detectionIndex } of orderedDetections) {
-      const instruction = currentLabelStyle.resolve(detection, {
-        detectionIndex,
-        frame,
-        mediaTime,
-        viewportScale,
-        ...resolveContextState?.(detection),
-      });
-
-      if (!instruction) {
-        continue;
-      }
-
+    const drawLabel = (
+      key: string,
+      instruction: LabelDrawInstruction,
+      detectionIndex: number,
+      renderedBox: Rect | undefined,
+    ) => {
       const entry = ensureEntry(drawnCount);
       const hitRect = drawInstruction(
         entry,
         instruction,
         viewportScale,
-        renderedBoxes?.get(detectionIndex),
+        renderedBox,
         0,
         0,
         true,
         boundaries,
       );
-      const key = detectionKey(detection, detectionIndex);
       entriesByDetectionKey.set(key, entry);
       if (instruction.keepWithin) frameBoundaries.add(instruction.keepWithin);
-      const bounds = { ...hitRect, detectionIndex };
+      const bounds = { ...hitRect, detectionIndex, key };
       boundsByDetectionKey.set(key, bounds);
       hitRects.push(bounds);
       drawnCount += 1;
+    };
+
+    for (const { detection, detectionIndex } of orderedDetections) {
+      const context = {
+        detectionIndex,
+        frame,
+        mediaTime,
+        viewportScale,
+        ...resolveContextState?.(detection),
+      };
+      const key = detectionKey(detection, detectionIndex);
+      const instruction = currentLabelStyle?.resolve(detection, context);
+
+      if (instruction) {
+        drawLabel(
+          key,
+          instruction,
+          detectionIndex,
+          renderedBoxes?.get(detectionIndex),
+        );
+      }
+
+      currentVertexLabelStyle
+        ?.resolve(detection, context)
+        ?.forEach((vertexInstruction, vertexIndex) => {
+          drawLabel(
+            vertexLabelKey(key, vertexIndex),
+            vertexInstruction,
+            detectionIndex,
+            undefined,
+          );
+        });
     }
 
     hideEntriesFrom(drawnCount);
@@ -657,6 +689,11 @@ export function createPixiLabelLayer({
       styleVersion += 1;
     },
 
+    setVertexLabelStyle(nextVertexLabelStyle) {
+      currentVertexLabelStyle = nextVertexLabelStyle ?? undefined;
+      styleVersion += 1;
+    },
+
     setBackgroundAntialiasFilter(filter) {
       if (filter === backgroundFilter) return;
       backgroundFilter = filter;
@@ -665,28 +702,36 @@ export function createPixiLabelLayer({
     },
 
     translateDetection(id, x, y) {
-      const key = `id:${String(id)}`;
-      const entry = entriesByDetectionKey.get(key);
-      if (!entry) return false;
-      entry.translationX = x;
-      entry.translationY = y;
-      if (entry.instruction?.layout) {
-        updateBounds(
-          key,
-          drawInstruction(
-            entry,
-            entry.instruction,
-            lastViewportScale,
-            entry.renderedBox,
-            x,
-            y,
-            false,
-            createBoundaryCache(),
-          ),
-        );
-      } else if (entry.instruction) {
-        placeRetainedEntry(key, entry, createBoundaryCache());
+      const detectionEntryKey = `id:${String(id)}`;
+      const vertexPrefix = vertexLabelKey(detectionEntryKey, "");
+      const boundaries = createBoundaryCache();
+      let translated = false;
+      // A detection's own label and its keypoint labels move together.
+      for (const [key, entry] of entriesByDetectionKey) {
+        if (key !== detectionEntryKey && !key.startsWith(vertexPrefix))
+          continue;
+        translated = true;
+        entry.translationX = x;
+        entry.translationY = y;
+        if (entry.instruction?.layout) {
+          updateBounds(
+            key,
+            drawInstruction(
+              entry,
+              entry.instruction,
+              lastViewportScale,
+              entry.renderedBox,
+              x,
+              y,
+              false,
+              boundaries,
+            ),
+          );
+        } else if (entry.instruction) {
+          placeRetainedEntry(key, entry, boundaries);
+        }
       }
+      if (!translated) return false;
       syncBackgroundCaptures();
       return true;
     },
@@ -745,9 +790,7 @@ export function createPixiLabelLayer({
         const detection = frame.detections[rect.detectionIndex];
         if (
           !detection ||
-          !entriesByDetectionKey.get(
-            detectionKey(detection, rect.detectionIndex),
-          )?.label.visible ||
+          !entriesByDetectionKey.get(rect.key)?.label.visible ||
           !(
             point.x >= rect.x &&
             point.x <= rect.x + rect.width &&
@@ -1229,6 +1272,11 @@ function createBackgroundKey(
     background.paddingY ?? 0,
     corners,
   ].join(":");
+}
+
+/** Entry key of one keypoint label, under its detection's key. */
+function vertexLabelKey(detectionEntryKey: string, vertexIndex: number | "") {
+  return `${detectionEntryKey}#vertex:${vertexIndex}`;
 }
 
 function detectionKey(detection: Detection, detectionIndex: number) {

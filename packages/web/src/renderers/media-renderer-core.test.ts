@@ -2109,6 +2109,35 @@ describe("media renderer core", () => {
     expect(receivedSceneOptions?.percentageBarStyle).toBe(percentageBarStyle);
     renderer.destroy();
   });
+  it("passes vertexLabelStyle through to scene creation on initialization", async () => {
+    resetMocks();
+
+    const vertexLabelStyle = {
+      resolve: vi.fn(),
+    };
+    let receivedSceneOptions: MediaRendererSceneOptions | undefined;
+    const scene = createScene();
+    const renderer = await createMediaRendererCore(
+      {
+        autoPlay: false,
+        container: {} as HTMLElement,
+        source: createSource([
+          createMockSample(0, 0) as unknown as DecodedVideoSample,
+        ]),
+        vertexLabelStyle,
+      } satisfies MediaRendererOptions,
+      {
+        createScene: vi.fn(async (options) => {
+          receivedSceneOptions = options;
+          return scene;
+        }),
+        openMediaSource: vi.fn(),
+      },
+    );
+
+    expect(receivedSceneOptions?.vertexLabelStyle).toBe(vertexLabelStyle);
+    renderer.destroy();
+  });
 });
 
 /**

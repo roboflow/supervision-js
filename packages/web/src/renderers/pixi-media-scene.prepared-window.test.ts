@@ -1581,6 +1581,7 @@ function createSceneOptions(
     maxDevicePixelRatio: 1,
     orientedBoxStyle: undefined,
     percentageBarStyle: undefined,
+    vertexLabelStyle: undefined,
     polygonStyle: undefined,
     polylineStyle: null,
     previewOverlay: undefined,

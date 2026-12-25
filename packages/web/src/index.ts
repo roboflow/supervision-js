@@ -176,6 +176,7 @@ export {
   type MarkerAnnotationRenderer,
   type OrientedBoxAnnotationRenderer,
   type PercentageBarAnnotationRenderer,
+  type VertexLabelAnnotationRenderer,
   type PolygonAnnotationRenderer,
   type PolylineAnnotationRenderer,
   RegionRendererComposeMode,
@@ -286,6 +287,13 @@ export {
   type PercentageBarDrawInstruction,
   type PercentageBarStyle,
   type PercentageBarStyleContext,
+} from "supervision-js-core";
+export {
+  BaseVertexLabelStyle,
+  type BaseVertexLabelStyleOptions,
+  type VertexLabelContext,
+  type VertexLabelStyle,
+  type VertexLabelStyleContext,
 } from "supervision-js-core";
 export type {
   OrientedBoxDrawInstruction,
