@@ -395,6 +395,9 @@ vertices from `editingPreview.draftVertexFill` and `draftVertexStroke`, and the
 segments to and from the pointer from `draftCursorStroke` and
 `draftClosingStroke`; each defaults to a variant of `editingPreview.stroke`.
 `draftVertexShape: "square"` draws those vertices as squares instead of discs.
+Once a polygon draft has three vertices, a press within 7 CSS pixels of its
+first vertex closes it. The overlay rings the first vertex at that radius and
+fills the ring while the pointer is inside it.
 A selected polygon or polyline takes its vertex handles from
 `selectionHandle.vertexFill`, `vertexStroke` and `vertexShape`, which default
 to the handle `fill`, `stroke` and a disc; its edge midpoints keep the handle

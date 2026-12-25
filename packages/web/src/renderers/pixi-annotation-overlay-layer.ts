@@ -441,7 +441,8 @@ function drawPreviewDetection(
 
 const CREATION_VERTEX_RADIUS = 6;
 const CREATION_VERTEX_STROKE_WIDTH = 1.5;
-const CREATION_CLOSE_ZONE_RADIUS = 8;
+/** The editing engine's close zone (`CLOSE_ZONE_SCREEN_PX`): a press inside this ring closes the draft. */
+const CREATION_CLOSE_ZONE_RADIUS = 7;
 const CREATION_CLOSE_DOT_RADIUS = 6;
 const CREATION_CLOSE_COLOR_MIN_DISTANCE = 100;
 
