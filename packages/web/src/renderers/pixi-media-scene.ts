@@ -712,30 +712,16 @@ export async function createPixiMediaScene(
   const heatmapSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Heatmap);
   const maskSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Mask);
   const boxSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Box);
-  // Layers that a hover, selection or focus change redraws each rebuild only
-  // their own render instructions.
-  const ownGroup = { renderGroup: true };
-  const vectorSlot = createPixiSceneLayerSlot(
-    PixiSceneLayerKind.Vector,
-    undefined,
-    ownGroup,
-  );
+  const vectorSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Vector);
   const regionSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Region);
-  const focusSlot = createPixiSceneLayerSlot(
-    PixiSceneLayerKind.Focus,
-    undefined,
-    ownGroup,
-  );
+  const focusSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Focus);
   const previewSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Preview);
   const interactionSlot = createPixiSceneLayerSlot(
     PixiSceneLayerKind.Interaction,
-    undefined,
-    ownGroup,
   );
   const interactionLabelSlot = createPixiSceneLayerSlot(
     PixiSceneLayerKind.Label,
     interactionSlot.order,
-    ownGroup,
   );
   const handleSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Handle);
   // Guides keep their place just above the handles they used to share a
@@ -744,11 +730,7 @@ export async function createPixiMediaScene(
     PixiSceneLayerKind.Guide,
     handleSlot.order,
   );
-  const labelSlot = createPixiSceneLayerSlot(
-    PixiSceneLayerKind.Label,
-    undefined,
-    ownGroup,
-  );
+  const labelSlot = createPixiSceneLayerSlot(PixiSceneLayerKind.Label);
   const layerSlots = [
     mediaSlot,
     depthSlot,

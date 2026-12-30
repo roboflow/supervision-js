@@ -24,16 +24,18 @@ export interface PixiSceneLayerSlot {
   setDisplay(display: PixiContainer | undefined): void;
 }
 
-/**
- * With `renderGroup`, the slot makes each display it holds a Pixi render group.
- * A change inside the display then rebuilds only its own render instructions,
- * not those of every layer beside it.
- */
 export function createPixiSceneLayerSlot(
   kind: string,
   order = defaultLayerOrder(kind),
-  options: { readonly renderGroup?: boolean } = {},
 ): PixiSceneLayerSlot {
+  // Isolate frequently rebuilt layers so hover changes can reuse retained
+  // masks and boxes. Keep focus in the scene group. Pixi already transforms
+  // its boundsArea to world coordinates, so a nested group scales the FXAA
+  // capture bounds twice.
+  const ownGroup =
+    kind === PixiSceneLayerKind.Vector ||
+    kind === PixiSceneLayerKind.Interaction ||
+    kind === PixiSceneLayerKind.Label;
   let display: PixiContainer | undefined;
 
   return {
@@ -45,7 +47,7 @@ export function createPixiSceneLayerSlot(
     order,
 
     setDisplay(nextDisplay) {
-      if (options.renderGroup && nextDisplay && !nextDisplay.isRenderGroup)
+      if (ownGroup && nextDisplay && !nextDisplay.isRenderGroup)
         nextDisplay.isRenderGroup = true;
       display = nextDisplay;
     },

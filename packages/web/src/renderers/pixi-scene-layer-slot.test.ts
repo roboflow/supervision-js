@@ -1,3 +1,4 @@
+import { Container, Rectangle, updateRenderGroupTransforms } from "pixi.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -97,10 +98,26 @@ describe("pixi scene layer slots", () => {
     ]);
   });
 
-  it("makes a display its own render group when the slot asks for one", () => {
-    const slot = createPixiSceneLayerSlot(PixiSceneLayerKind.Label, undefined, {
-      renderGroup: true,
+  it("captures the whole focus overlay for FXAA when zoomed out", () => {
+    const stage = new Container({ isRenderGroup: true });
+    const scene = stage.addChild(new Container());
+    scene.scale.set(0.5);
+    const focus = new Container();
+    focus.addChild(new Container()).boundsArea = new Rectangle(0, 0, 960, 540);
+    const slot = createPixiSceneLayerSlot(PixiSceneLayerKind.Focus);
+    slot.setDisplay(focus);
+    syncPixiSceneLayerChildren(scene, [slot]);
+
+    updateRenderGroupTransforms(stage.renderGroup!, true);
+    expect(scene.getFastGlobalBounds(true).rectangle).toMatchObject({
+      width: 480,
+      height: 270,
     });
+    stage.destroy({ children: true });
+  });
+
+  it("isolates label updates from the media", () => {
+    const slot = createPixiSceneLayerSlot(PixiSceneLayerKind.Label);
     const display = { isRenderGroup: false };
     slot.setDisplay(display as never);
     expect(display.isRenderGroup).toBe(true);
