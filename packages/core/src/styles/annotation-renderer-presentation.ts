@@ -39,6 +39,7 @@ export function resolveAnnotationRendererPresentation(
     markerStyle: null,
     orientedBoxStyle: null,
     percentageBarStyle: null,
+    vertexLabelStyle: null,
     polygonStyle: null,
     polylineStyle: null,
   };

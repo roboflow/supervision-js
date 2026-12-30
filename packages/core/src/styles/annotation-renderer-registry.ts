@@ -11,6 +11,7 @@ import {
   createDefaultPercentageBarStyle,
   createDefaultPolygonStyle,
   createDefaultPolylineStyle,
+  createDefaultVertexLabelStyle,
 } from "#styles/default-annotation-presentation";
 import type {
   AnnotationRendererKind,
@@ -32,6 +33,7 @@ export const styledAnnotationRendererKinds = [
   "percentageBar",
   "polygon",
   "polyline",
+  "vertexLabel",
 ] as const;
 
 export type StyledAnnotationRendererKind =
@@ -166,6 +168,11 @@ export const annotationRendererRegistry: AnnotationRendererRegistry = {
     styleField: "polylineStyle",
   },
   region: { cardinality: "multiple" },
+  vertexLabel: {
+    cardinality: "singleton",
+    createCanonicalStyle: createDefaultVertexLabelStyle,
+    styleField: "vertexLabelStyle",
+  },
 };
 
 export function isStyleBackedAnnotationRendererKind(

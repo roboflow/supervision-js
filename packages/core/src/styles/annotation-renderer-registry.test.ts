@@ -40,6 +40,7 @@ const expectedStyleFields = {
   percentageBar: "percentageBarStyle",
   polygon: "polygonStyle",
   polyline: "polylineStyle",
+  vertexLabel: "vertexLabelStyle",
 } as const satisfies Record<
   (typeof styledAnnotationRendererKinds)[number],
   AnnotationRendererStyleField
@@ -67,6 +68,7 @@ const styleFieldPairingIsExact: {
   percentageBar: true,
   polygon: true,
   polyline: true,
+  vertexLabel: true,
 };
 
 const expectedCanonicalStyles = {
@@ -90,6 +92,8 @@ const expectedCanonicalStyles = {
   percentageBar: null,
   polygon: BasePolygonStyle,
   polyline: BasePolylineStyle,
+  // Vertex labels are opt-in and do not appear in the default presentation.
+  vertexLabel: null,
 } as const satisfies Record<
   (typeof styledAnnotationRendererKinds)[number],
   unknown

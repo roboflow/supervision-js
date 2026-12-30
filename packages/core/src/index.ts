@@ -97,6 +97,8 @@ export { BaseOrientedBoxStyle } from "#styles/oriented-box-style";
 export type { BaseOrientedBoxStyleOptions } from "#styles/oriented-box-style";
 export { BasePercentageBarStyle } from "#styles/percentage-bar-style";
 export type { BasePercentageBarStyleOptions } from "#types/percentage-bar-style";
+export { BaseVertexLabelStyle } from "#styles/vertex-label-style";
+export type { BaseVertexLabelStyleOptions } from "#styles/vertex-label-style";
 export { BasePolygonStyle } from "#styles/polygon-style";
 export type { BasePolygonStyleOptions } from "#styles/polygon-style";
 export { BasePolylineStyle } from "#styles/polyline-style";
@@ -126,6 +128,7 @@ export {
   type MarkerAnnotationRenderer,
   type OrientedBoxAnnotationRenderer,
   type PercentageBarAnnotationRenderer,
+  type VertexLabelAnnotationRenderer,
   type PolygonAnnotationRenderer,
   type PolylineAnnotationRenderer,
   RegionRendererComposeMode,
@@ -277,6 +280,11 @@ export type {
   PercentageBarStyle,
   PercentageBarStyleContext,
 } from "#types/percentage-bar-style";
+export type {
+  VertexLabelContext,
+  VertexLabelStyle,
+  VertexLabelStyleContext,
+} from "#types/vertex-label-style";
 export type {
   EllipseGeometry,
   MarkerGeometry,

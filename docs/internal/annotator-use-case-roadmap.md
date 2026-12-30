@@ -130,7 +130,7 @@ This inventory is based on the 32 public annotators in Python Supervision
 | `TriangleAnnotator`             | Covered in essence        | Anchored triangle marker                                   |
 | `IconAnnotator`                 | Covered in essence        | Asset-backed region anchored to semantic geometry          |
 | `PercentageBarAnnotator`        | Planned                   | Composite rectangles with numeric resolver                 |
-| `VertexLabelAnnotator`          | Planned                   | Per-keypoint text recipe                                   |
+| `VertexLabelAnnotator`          | Covered                   | `vertexLabel` renderer over the shared label path          |
 | `VertexEllipseAreaAnnotator`    | Planned                   | Covariance utility plus filled ellipse                     |
 | `VertexEllipseOutlineAnnotator` | Planned                   | Covariance utility plus stroked ellipse                    |
 | `VertexEllipseHaloAnnotator`    | Planned                   | Covariance utility plus halo effect                        |
@@ -381,6 +381,7 @@ field. Do not inject docs-only detections to simulate coverage.
 | Labels                   | Implemented (`label`)       | `basketball_sam3.className` and `confidence`                                                                                                                                      | Live playground   | Maintain label layout and contrast coverage                                            |
 | Polygons                 | Implemented (`polygon`)     | `basketball_sam3.polygon`                                                                                                                                                         | Live playground   | Maintain contour and fill/stroke coverage                                              |
 | Keypoints and skeletons  | Implemented (`keypoints`)   | `basketball_sam3.keypoints` including edges and visibility                                                                                                                        | Live playground   | Maintain pose association and visibility coverage                                      |
+| Vertex labels            | Implemented (`vertexLabel`) | `basketball_sam3.keypoints` with COCO-17 point order                                                                                                                              | Live playground   | Maintain label placement, picking, and visibility coverage                             |
 | Polylines                | Implemented (`polyline`)    | `basketball_sam3` motion-gated basketball track plus mask (versioned bounded center trace)                                                                                        | Live playground   | Maintain source-identity, path, timing, mask-color, and provenance regression coverage |
 | Regions                  | Implemented (`region`)      | `basketball_regions` stabilized direct SAM3 head masks, original media, badges, and `player-fire.gif`; pre-normalized `basketball_sam3` team-player masks for blur and pixelation | Live playground   | Maintain media-effect resource lifetime and fixture provenance                         |
 
@@ -646,8 +647,12 @@ prepared source proves the semantics and fixture.
    22-degree rotation of each eligible basketball rectangle. `Rect` remains
    independent and axis-aligned. Mask-derived minimum-area boxes remain
    producer-owned; OBB rotation and vertex editing are not implemented.
-7. **Vertex label.** Resolve labels from visible keypoints and lower them to the
-   shared text/label machinery without fabricating detections.
+7. **Vertex label, completed.** `annotationRenderers.vertexLabel()` resolves
+   one label per labeled keypoint through `BaseVertexLabelStyle` and draws each
+   with the shared label path, anchored to its point, without fabricating
+   detections. Text falls back from a resolver to the class's skeleton vertex
+   name to the keypoint index. The playground names the basketball fixture's
+   COCO-17 points. React Native does not draw vertex labels yet.
 8. **Pose covariance foundation, no facade.** Add the pure, versioned covariance
    derivation only when the frozen pose fixture and expected geometry are ready.
 9. **Vertex ellipse area.** Filled ellipse facade over the covariance result.

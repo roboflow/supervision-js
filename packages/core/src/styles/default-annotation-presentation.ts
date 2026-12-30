@@ -5,6 +5,7 @@ import { BaseLabelStyle } from "#styles/label-style";
 import { BaseMaskStyle } from "#styles/mask-style";
 import { BaseMarkerStyle } from "#styles/marker-style";
 import { BasePercentageBarStyle } from "#styles/percentage-bar-style";
+import { BaseVertexLabelStyle } from "#styles/vertex-label-style";
 import type { MaskHaloStyle } from "#types/mask-halo-style";
 import { BaseOrientedBoxStyle } from "#styles/oriented-box-style";
 import { BasePolygonStyle } from "#styles/polygon-style";
@@ -343,4 +344,17 @@ function resolveDefaultClassColor(
   return typeof color === "number" && Number.isFinite(color)
     ? color
     : resolveDetectionClassColorStyle(detection.className).fill;
+}
+
+export function createDefaultVertexLabelStyle(
+  options: DefaultAnnotationPresentationOptions = {},
+): BaseVertexLabelStyle {
+  const getClassColor = createClassColorResolver(options);
+
+  return new BaseVertexLabelStyle({
+    ...(options.skeletonDefinitions === undefined
+      ? {}
+      : { definitions: options.skeletonDefinitions }),
+    background: (detection) => ({ alpha: 1, color: getClassColor(detection) }),
+  });
 }

@@ -92,6 +92,7 @@ Start here for normal application code:
 - `BaseLabelStyle`
 - `BasePercentageBarStyle`
 - `PercentageBarPlacement`
+- `BaseVertexLabelStyle`
 - `BaseInteractionStyle`
 - `BaseFocusStyle`
 - `annotationRenderers`
@@ -146,8 +147,8 @@ session.setPresentation({
 ```
 
 The current built-ins are `box`, `box-corners`, `depth`, `ellipse`, `heatmap`, `marker`, `mask`,
-`maskHalo`, `orientedBox`, `polygon`, `polyline`, `keypoints`, `label`, `percentageBar`, and
-the multi-instance `region` renderer for asset overlays and current-frame media
+`maskHalo`, `orientedBox`, `polygon`, `polyline`, `keypoints`, `label`, `percentageBar`, `vertexLabel`,
+and the multi-instance `region` renderer for asset overlays and current-frame media
 crops; `heatmap` and `depth` also support multiple instances with distinct ids;
 `annotationRendererKinds` enumerates that vocabulary and
 `AnnotationRendererKind` names it in application code. When supplied, the list
