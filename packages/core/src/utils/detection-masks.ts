@@ -263,17 +263,14 @@ export function extractMaskContour(
 ): readonly Point[] | undefined {
   assertMaskDimensions(data, width, height);
   const stride = Math.max(1, Math.floor(height / 100));
-  const rows: MaskRowSpan[] = [];
+  let rows = readMaskRowSpans(data, width, height, stride);
 
-  for (let y = 0; y < height; y += stride) {
-    const row = readMaskRowSpan(data, width, y);
-
-    if (row) {
-      rows.push(row);
-    }
+  // Sampling can miss most of a short or sparse mask, so read every row.
+  if (stride > 1 && rows.length < 2) {
+    rows = readMaskRowSpans(data, width, height, 1);
   }
 
-  if (rows.length < 2) {
+  if (rows.length === 0) {
     return undefined;
   }
 
@@ -315,6 +312,26 @@ interface MaskRowSpan {
   readonly left: number;
   readonly right: number;
   readonly y: number;
+}
+
+/** Reads the span of every `stride`th row that has foreground. */
+function readMaskRowSpans(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  stride: number,
+): MaskRowSpan[] {
+  const rows: MaskRowSpan[] = [];
+
+  for (let y = 0; y < height; y += stride) {
+    const row = readMaskRowSpan(data, width, y);
+
+    if (row) {
+      rows.push(row);
+    }
+  }
+
+  return rows;
 }
 
 /** Reads a row's outermost foreground span, in pixel-edge coordinates. */

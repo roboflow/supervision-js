@@ -84,6 +84,20 @@ describe("detection geometry conversions", () => {
         y >= 95 && y < 212 && Math.abs(x - 120) <= y - 95,
       width: 240,
     },
+    {
+      height: 1000,
+      name: "small, on one sampled row",
+      on: (x: number, y: number) =>
+        y >= 95 && y < 108 && Math.abs(x - 20) <= y - 95,
+      width: 40,
+    },
+    {
+      height: 1000,
+      name: "small, between sampled rows",
+      on: (x: number, y: number) =>
+        y >= 101 && y < 109 && Math.abs(x - 20) <= y - 101,
+      width: 40,
+    },
   ])(
     "keeps the extent of a $name mask as a polygon",
     ({ height, on, width }) => {
@@ -125,6 +139,42 @@ describe("detection geometry conversions", () => {
       x: 10,
       y: 550,
     });
+  });
+
+  it.each([
+    { name: "with one piece on a sampled row", top: 100 },
+    { name: "between sampled rows", top: 101 },
+  ])("covers every piece of a small mask $name", ({ top }) => {
+    const width = 40;
+    const height = 1000;
+    const raster = Uint8Array.from({ length: width * height }, (_, index) => {
+      const x = index % width;
+      const y = Math.floor(index / width);
+      return (y >= top && y < top + 3 && x < 8) ||
+        (y >= top + 4 && y < top + 8 && x < 30)
+        ? 1
+        : 0;
+    });
+
+    const polygon = convertDetectionMaskToPolygon({
+      id: "mask",
+      mask: encodeBinaryMask(raster, width, height),
+    });
+
+    expect(convertDetectionPolygonToBox(polygon).rect).toEqual({
+      height: 8,
+      width: 30,
+      x: 15,
+      y: top + 4,
+    });
+
+    const covered = rasterizePolygonToMask(polygon.polygon!.points, {
+      height,
+      width,
+    });
+    expect(raster.every((value, index) => !value || covered[index])).toBe(true);
+    // The narrow piece keeps its own width instead of the bounding box's.
+    expect(covered[top * width + 20]).toBe(0);
   });
 
   it("rasterizes polygons from their top-left bounds", () => {

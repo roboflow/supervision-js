@@ -131,6 +131,15 @@ describe("detection mask utilities", () => {
     ]);
   });
 
+  it.each([10, 1000])(
+    "has no contour for an empty mask %i rows tall",
+    (height) => {
+      expect(extractMaskContour(new Uint8Array(4 * height), 4, height)).toBe(
+        undefined,
+      );
+    },
+  );
+
   it("gives unsampled rows past the sampled ones their own spans", () => {
     const width = 40;
     const height = 1000;
